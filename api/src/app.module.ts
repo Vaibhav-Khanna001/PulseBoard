@@ -4,6 +4,9 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { SnakeNamingStrategy } from 'typeorm-naming-strategies';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
+import { ChecksModule } from './checks/checks.module.js';
+import { IncidentsModule } from './incidents/incidents.module.js';
+import { MonitorsModule } from './monitors/monitors.module.js';
 
 @Module({
   imports: [
@@ -23,6 +26,10 @@ import { AppService } from './app.service.js';
         synchronize: config.get<string>('DB_SYNC') === 'true',
       }),
     }),
+
+    MonitorsModule,
+    ChecksModule,
+    IncidentsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
