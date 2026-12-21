@@ -7,7 +7,8 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { MONITOR_LIMITS as L, MONITOR_STATUSES } from './monitor.types.js';
+import { ApiProperty } from '@nestjs/swagger';
+import { MONITOR_LIMITS as L, MONITOR_METHODS, MONITOR_STATUSES } from './monitor.types.js';
 import type { MonitorMethod, MonitorStatus } from './monitor.types.js';
 
 @Entity('monitors')
@@ -28,6 +29,7 @@ export class Monitor {
   @Column({ type: 'text' })
   url: string;
 
+  @ApiProperty({ enum: MONITOR_METHODS })
   @Column({ type: 'varchar', length: 4, default: 'GET' })
   method: MonitorMethod;
 
@@ -53,6 +55,7 @@ export class Monitor {
   @Column({ type: 'boolean', default: true })
   isPublic: boolean;
 
+  @ApiProperty({ enum: MONITOR_STATUSES })
   @Column({ type: 'enum', enum: MONITOR_STATUSES, enumName: 'monitor_status', default: 'PENDING' })
   status: MonitorStatus;
 

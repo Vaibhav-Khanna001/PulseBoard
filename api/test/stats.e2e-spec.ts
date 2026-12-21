@@ -204,7 +204,7 @@ describe('StatsService (PostgreSQL)', () => {
   describe('statusPage', () => {
     const statusOf = async (ids: string[]) => {
       const page = await stats.statusPage();
-      return { ...page, monitors: page.monitors.filter((m) => ids.includes(m.id)) };
+      return { overall: page.overall, monitors: page.monitors.filter((m) => ids.includes(m.id)) };
     };
 
     it('shows only public, active monitors, and never their URLs', async () => {

@@ -2,15 +2,14 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import type { CheckResult } from '../checks/check-result.entity.js';
 import type { MonitorStatus } from '../monitors/monitor.types.js';
-import { RANGE_SQL } from './stats.types.js';
 import type {
-  IncidentView,
-  MonitorStats,
-  OverallStatus,
-  SeriesPoint,
-  StatsRange,
-  StatusPage,
-} from './stats.types.js';
+  IncidentDto,
+  MonitorStatsDto,
+  SeriesPointDto,
+  StatusPageDto,
+} from './dto/stats-response.dto.js';
+import { RANGE_SQL } from './stats.types.js';
+import type { OverallStatus, StatsRange } from './stats.types.js';
 
 /** How many recent checks each monitor's uptime bar shows on the status page. */
 const STATUS_PAGE_CHECKS = 60;
@@ -33,7 +32,7 @@ export class StatsService {
   }
 
   /** Uptime %, average and p95 latency, and a time series for one monitor. */
-  async monitorStats(monitorId: string, range: StatsRange): Promise<MonitorStats> {
+  async monitorStats(monitorId: string, range: StatsRange): Promise<MonitorStatsDto> {
     const { window, bucket } = RANGE_SQL[range];
 
     const [[summary], series] = await Promise.all([
@@ -47,7 +46,7 @@ export class StatsService {
            FROM check_results
           WHERE monitor_id = $1 AND checked_at >= now() - $2::interval`,
         [monitorId, window],
-      ) as Promise<Omit<MonitorStats, 'range' | 'series'>[]>,
+      ) as Promise<Omit<MonitorStatsDto, 'range' | 'series'>[]>,
       this.dataSource.query(
         `SELECT date_bin($3::interval, checked_at, TIMESTAMPTZ '2000-01-01') AS bucket,
                 round(avg(response_time_ms) FILTER (WHERE is_up))::int      AS "avgMs",
@@ -59,7 +58,7 @@ export class StatsService {
           GROUP BY bucket
           ORDER BY bucket`,
         [monitorId, window, bucket],
-      ) as Promise<SeriesPoint[]>,
+      ) as Promise<SeriesPointDto[]>,
     ]);
 
     return { range, ...summary, series };
@@ -79,7 +78,7 @@ export class StatsService {
   }
 
   /** Incident history, newest first; ongoing incidents count their duration up to now. */
-  incidents(monitorId: string, limit = 50): Promise<IncidentView[]> {
+  incidents(monitorId: string, limit = 50): Promise<IncidentDto[]> {
     return this.dataSource.query(
       `SELECT id, started_at AS "startedAt", resolved_at AS "resolvedAt", cause,
               extract(epoch FROM coalesce(resolved_at, now()) - started_at)::int AS "durationSeconds"
@@ -132,7 +131,7 @@ export class StatsService {
    * Data for the public status page: public monitors that are not paused.
    * Never includes monitor URLs, which may point at internal hosts.
    */
-  async statusPage(): Promise<StatusPage> {
+  async statusPage(): Promise<StatusPageDto> {
     const monitors: { id: string; name: string; status: MonitorStatus }[] =
       await this.dataSource.query(
         `SELECT id, name, status

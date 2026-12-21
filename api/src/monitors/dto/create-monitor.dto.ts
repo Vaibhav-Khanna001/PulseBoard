@@ -1,3 +1,4 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsBoolean,
@@ -29,6 +30,7 @@ export class CreateMonitorDto {
   @MaxLength(2048)
   url: string;
 
+  @ApiPropertyOptional({ enum: MONITOR_METHODS, default: 'GET' })
   @IsOptional()
   @IsIn([...MONITOR_METHODS])
   method?: MonitorMethod;

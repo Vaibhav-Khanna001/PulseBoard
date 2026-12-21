@@ -1,0 +1,63 @@
+// Response shapes, as classes so Swagger can document them.
+import { ApiProperty } from '@nestjs/swagger';
+import { MONITOR_STATUSES } from '../../monitors/monitor.types.js';
+import type { MonitorStatus } from '../../monitors/monitor.types.js';
+import { OVERALL_STATUSES, STATS_RANGES } from '../stats.types.js';
+import type { OverallStatus, StatsRange } from '../stats.types.js';
+
+export class SeriesPointDto {
+  /** Start of the time bucket. */
+  bucket: Date;
+  /** Average latency of successful checks in the bucket; null if none succeeded. */
+  avgMs: number | null;
+  /** Share of successful checks in the bucket, 0–100. */
+  uptimePct: number;
+  /** Number of checks in the bucket. */
+  checks: number;
+}
+
+export class MonitorStatsDto {
+  @ApiProperty({ enum: STATS_RANGES })
+  range: StatsRange;
+  /** Number of checks in the range. */
+  totalChecks: number;
+  /** Share of successful checks, 0–100; null when there are no checks in the range. */
+  uptimePct: number | null;
+  /** Average latency of successful checks, in ms. */
+  avgMs: number | null;
+  /** 95th percentile latency of successful checks, in ms. */
+  p95Ms: number | null;
+  /** Latency and uptime over time, oldest bucket first. */
+  series: SeriesPointDto[];
+}
+
+export class IncidentDto {
+  id: string;
+  startedAt: Date;
+  /** null while the incident is ongoing. */
+  resolvedAt: Date | null;
+  /** Error of the check that opened the incident, e.g. "HTTP 500" or "ECONNREFUSED". */
+  cause: string;
+  /** Length of the incident; counts up to now while it is ongoing. */
+  durationSeconds: number;
+}
+
+export class StatusPageMonitorDto {
+  id: string;
+  name: string;
+  @ApiProperty({ enum: MONITOR_STATUSES })
+  status: MonitorStatus;
+  /** Share of successful checks in the last 24 hours, 0–100; null before the first check. */
+  uptime24h: number | null;
+  /** Results of the latest checks (up to 60), oldest first. */
+  recent: boolean[];
+}
+
+export class StatusPageDto {
+  /** OPERATIONAL when nothing is down, MAJOR_OUTAGE when everything is, PARTIAL_OUTAGE otherwise. */
+  @ApiProperty({ enum: OVERALL_STATUSES })
+  overall: OverallStatus;
+  updatedAt: Date;
+  /** Public monitors that are not paused. URLs are never included. */
+  monitors: StatusPageMonitorDto[];
+}

@@ -1,5 +1,6 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import type { Relation } from 'typeorm';
+import { ApiHideProperty } from '@nestjs/swagger';
 import { Monitor } from '../monitors/monitor.entity.js';
 
 @Entity('incidents')
@@ -14,6 +15,7 @@ export class Incident {
   @Column({ type: 'uuid' })
   monitorId: string;
 
+  @ApiHideProperty()
   @ManyToOne(() => Monitor, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'monitor_id' })
   monitor?: Relation<Monitor>;

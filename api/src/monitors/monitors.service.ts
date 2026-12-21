@@ -4,18 +4,12 @@ import { DataSource, IsNull, Repository } from 'typeorm';
 import { Incident } from '../incidents/incident.entity.js';
 import { StatsService } from '../stats/stats.service.js';
 import { CreateMonitorDto } from './dto/create-monitor.dto.js';
+import type { MonitorListItemDto } from './dto/monitor-list-item.dto.js';
 import { UpdateMonitorDto } from './dto/update-monitor.dto.js';
 import { Monitor } from './monitor.entity.js';
 
 /** How many recent results each dashboard card shows. */
 const RECENT_CHECKS = 30;
-
-export type MonitorListItem = Monitor & {
-  /** null until the monitor has been checked in the last 24 hours. */
-  uptime24h: number | null;
-  /** Latest check results, oldest first. */
-  recent: boolean[];
-};
 
 @Injectable()
 export class MonitorsService {
@@ -29,7 +23,7 @@ export class MonitorsService {
    * Every monitor with its 24h uptime and latest results, for the dashboard.
    * Three queries in total, however many monitors there are (no N+1).
    */
-  async findAll(): Promise<MonitorListItem[]> {
+  async findAll(): Promise<MonitorListItemDto[]> {
     // name breaks ties between monitors created in the same instant (e.g. the demo seed).
     const monitors = await this.monitors.find({ order: { createdAt: 'ASC', name: 'ASC' } });
     const ids = monitors.map((m) => m.id);
