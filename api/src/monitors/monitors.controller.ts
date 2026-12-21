@@ -14,13 +14,14 @@ import { CreateMonitorDto } from './dto/create-monitor.dto.js';
 import { UpdateMonitorDto } from './dto/update-monitor.dto.js';
 import { Monitor } from './monitor.entity.js';
 import { MonitorsService } from './monitors.service.js';
+import type { MonitorListItem } from './monitors.service.js';
 
 @Controller('monitors')
 export class MonitorsController {
   constructor(private readonly monitors: MonitorsService) {}
 
   @Get()
-  findAll(): Promise<Monitor[]> {
+  findAll(): Promise<MonitorListItem[]> {
     return this.monitors.findAll();
   }
 

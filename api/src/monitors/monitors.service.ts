@@ -2,19 +2,44 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import { Incident } from '../incidents/incident.entity.js';
+import { StatsService } from '../stats/stats.service.js';
 import { CreateMonitorDto } from './dto/create-monitor.dto.js';
 import { UpdateMonitorDto } from './dto/update-monitor.dto.js';
 import { Monitor } from './monitor.entity.js';
+
+/** How many recent results each dashboard card shows. */
+const RECENT_CHECKS = 30;
+
+export type MonitorListItem = Monitor & {
+  /** null until the monitor has been checked in the last 24 hours. */
+  uptime24h: number | null;
+  /** Latest check results, oldest first. */
+  recent: boolean[];
+};
 
 @Injectable()
 export class MonitorsService {
   constructor(
     @InjectRepository(Monitor) private readonly monitors: Repository<Monitor>,
     private readonly dataSource: DataSource,
+    private readonly stats: StatsService,
   ) {}
 
-  findAll(): Promise<Monitor[]> {
-    return this.monitors.find({ order: { createdAt: 'ASC' } });
+  /**
+   * Every monitor with its 24h uptime and latest results, for the dashboard.
+   * Three queries in total, however many monitors there are (no N+1).
+   */
+  async findAll(): Promise<MonitorListItem[]> {
+    // name breaks ties between monitors created in the same instant (e.g. the demo seed).
+    const monitors = await this.monitors.find({ order: { createdAt: 'ASC', name: 'ASC' } });
+    const ids = monitors.map((m) => m.id);
+    const [uptime, recent] = await Promise.all([
+      this.stats.uptime24h(ids),
+      this.stats.recentByMonitor(ids, RECENT_CHECKS),
+    ]);
+    return monitors.map((m) =>
+      Object.assign(m, { uptime24h: uptime.get(m.id) ?? null, recent: recent.get(m.id) ?? [] }),
+    );
   }
 
   async findOne(id: string): Promise<Monitor> {
