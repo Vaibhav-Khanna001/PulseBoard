@@ -29,8 +29,8 @@ ID=$(curl -s localhost:3000/api/monitors | jq -r '.[0].id')
 | 0.2 | Database accepts connections | `docker compose exec db psql -U pulse -d pulseboard -c 'select version();'` | One row starting with `PostgreSQL 16.` |
 | 0.3 | API starts | `cd api && npm run start:dev` | Log ends with `Nest application successfully started` and `PulseBoard API listening on http://localhost:3000/api` |
 | 0.4 | Global `/api` prefix works | `curl -i localhost:3000/api` | `HTTP/1.1 200 OK`, body `Hello World!` (scaffold route; removed in Phase 6) |
-| 0.5 | Nothing is served outside `/api` | `curl -i localhost:3000/` | `HTTP/1.1 404 Not Found`, JSON `{"message":"Cannot GET /","error":"Not Found","statusCode":404}` |
-| 0.6 | API unit and e2e tests pass | `cd api && npm test && npm run test:e2e` | `Tests: 1 passed, 1 total` from each run |
+| 0.5 | Nothing is served outside `/api` | `curl -i localhost:3000/` | `HTTP/1.1 404 Not Found` with an HTML body `Cannot GET /` (Express's default; unknown paths *under* `/api` get Nest's JSON 404) |
+| 0.6 | API unit and e2e tests pass | `cd api && npm test && npm run test:e2e` | Vitest prints `Tests  1 passed (1)` for each run |
 | 0.7 | API production build works | `cd api && npm run build && ls dist/main.js` | Build exits 0 and prints `dist/main.js` |
 | 0.8 | Web dev server starts | `cd web && npm run dev`, open http://localhost:5173 | The Vite + React starter page with a working counter button |
 | 0.9 | Web production build works | `cd web && npm run build` | `✓ built in ...`, with `dist/index.html` created |
