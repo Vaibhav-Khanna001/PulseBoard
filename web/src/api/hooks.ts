@@ -1,0 +1,132 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api } from './client.ts'
+import type {
+  CheckResult,
+  Incident,
+  Monitor,
+  MonitorInput,
+  MonitorListItem,
+  MonitorStats,
+  MonitorUpdate,
+  StatsRange,
+  StatusPage,
+} from './types.ts'
+
+/** How often live views poll. The scheduler checks every 5 s at most. */
+export const REFRESH_MS = 10_000
+
+// Every monitor key starts with 'monitors', so invalidating ['monitors']
+// refreshes the list and every open detail view in one call.
+export const queryKeys = {
+  monitors: ['monitors'] as const,
+  monitor: (id: string) => ['monitors', id] as const,
+  stats: (id: string, range: StatsRange) => ['monitors', id, 'stats', range] as const,
+  checks: (id: string) => ['monitors', id, 'checks'] as const,
+  incidents: (id: string) => ['monitors', id, 'incidents'] as const,
+  status: ['status'] as const,
+}
+
+export function useMonitors() {
+  return useQuery({
+    queryKey: queryKeys.monitors,
+    queryFn: () => api<MonitorListItem[]>('/monitors'),
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+export function useMonitor(id: string) {
+  return useQuery({
+    queryKey: queryKeys.monitor(id),
+    queryFn: () => api<Monitor>(`/monitors/${id}`),
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+export function useStats(id: string, range: StatsRange) {
+  return useQuery({
+    queryKey: queryKeys.stats(id, range),
+    queryFn: () => api<MonitorStats>(`/monitors/${id}/stats?range=${range}`),
+    refetchInterval: REFRESH_MS,
+    // Keep the previous range on screen while the next one loads.
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useChecks(id: string, limit = 20) {
+  return useQuery({
+    queryKey: queryKeys.checks(id),
+    queryFn: () => api<CheckResult[]>(`/monitors/${id}/checks?limit=${limit}`),
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+export function useIncidents(id: string) {
+  return useQuery({
+    queryKey: queryKeys.incidents(id),
+    queryFn: () => api<Incident[]>(`/monitors/${id}/incidents`),
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+export function useStatus() {
+  return useQuery({
+    queryKey: queryKeys.status,
+    queryFn: () => api<StatusPage>('/status'),
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+function useInvalidateAll() {
+  const queryClient = useQueryClient()
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.monitors }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.status }),
+    ])
+}
+
+export function useCreateMonitor() {
+  const invalidateAll = useInvalidateAll()
+  return useMutation({
+    mutationFn: (input: MonitorInput) =>
+      api<Monitor>('/monitors', { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: invalidateAll,
+  })
+}
+
+export function useUpdateMonitor(id: string) {
+  const queryClient = useQueryClient()
+  const invalidateAll = useInvalidateAll()
+  return useMutation({
+    mutationFn: (update: MonitorUpdate) =>
+      api<Monitor>(`/monitors/${id}`, { method: 'PATCH', body: JSON.stringify(update) }),
+    onSuccess: (monitor) => {
+      // Show the new status at once, then refresh everything derived from it.
+      queryClient.setQueryData(queryKeys.monitor(id), monitor)
+      return invalidateAll()
+    },
+  })
+}
+
+export function useDeleteMonitor() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/monitors/${id}`, { method: 'DELETE' }),
+    onSuccess: (_result, id) => {
+      // Drop the deleted monitor's queries so nothing refetches it and gets a 404.
+      queryClient.removeQueries({ queryKey: queryKeys.monitor(id) })
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.monitors, exact: true }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.status }),
+      ])
+    },
+  })
+}
+
+export function useCheckNow(id: string) {
+  const invalidateAll = useInvalidateAll()
+  return useMutation({
+    mutationFn: () => api<CheckResult>(`/monitors/${id}/check`, { method: 'POST' }),
+    onSuccess: invalidateAll,
+  })
+}
