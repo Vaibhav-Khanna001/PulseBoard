@@ -89,9 +89,9 @@ The REST API and the scheduler run in the same NestJS process. The scheduler kee
 
 | Decision | Why it matters |
 |---|---|
-| **Job claiming with `FOR UPDATE SKIP LOCKED`** | One SQL statement picks the due monitors and moves their `next_check_at` forward. Each replica skips rows that another replica has locked. The app can scale out without Redis or a queue, and no monitor is checked twice. |
+| **Job claiming with `FOR UPDATE SKIP LOCKED`** | One SQL statement picks the due monitors and moves their `next_check_at` forward. Each replica skips rows that another replica has locked. The app can scale out without Redis or a queue, and no monitor is checked twice. An integration test runs eight concurrent claims over 200 due monitors and fails if any monitor is handed out twice. |
 | **Flap-resistant incident state machine** | Status changes are computed by a pure, unit-tested function. A monitor has to fail `failure_threshold` times in a row before it goes DOWN. |
-| **Invariants enforced by the database** | A unique partial index (`WHERE resolved_at IS NULL`) makes two open incidents for the same monitor impossible. Each check result, status change and incident is written in one transaction while the monitor row is locked. |
+| **Invariants enforced by the database** | A unique partial index (`WHERE resolved_at IS NULL`) makes two open incidents for the same monitor impossible. Each check result, status change and incident is written in one transaction while the monitor row is locked; a test fires ten failing checks at once and expects exactly one incident. CHECK constraints reject out-of-range settings even if a code path skips validation. |
 | **No locks held during network calls** | The HTTP check runs first. The short transaction that records it starts only after the check finishes, so a slow endpoint never holds a database lock. |
 | **Analytics in SQL** | The SQL queries compute the stats instead of JavaScript: p95 with `percentile_cont`, uptime with `count(*) FILTER (...)`, time buckets with `date_bin`, and the last N checks per monitor with a `LATERAL` join. A `(monitor_id, checked_at)` index backs all of them. |
 | **Isolated, bounded checks** | Each check has its own timeout (`AbortSignal.timeout`), and checks run under `Promise.allSettled`, so one slow or dead endpoint never stalls the others. |
@@ -187,6 +187,7 @@ docker compose up -d db                        # PostgreSQL only
 cd api && npm install && npm run start:dev     # http://localhost:3000/api
 cd web && npm install && npm run dev           # http://localhost:5173 (proxies /api)
 cd api && npm test                             # unit tests
+cd api && npm run test:e2e                     # integration tests (separate pulseboard_test DB)
 docker compose down -v                         # reset the database
 ```
 
