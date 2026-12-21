@@ -49,7 +49,7 @@ Small teams usually learn that their site is down from a customer. Hosted monito
 You need Docker with Compose v2.
 
 ```bash
-git clone <your-repo-url> pulseboard && cd pulseboard
+git clone https://github.com/Vaibhav-Khanna001/PulseBoard.git && cd PulseBoard
 cp .env.example .env
 docker compose up --build
 ```
@@ -208,7 +208,7 @@ docker compose down -v                         # reset the database
 ## Project structure
 
 ```
-pulseboard/
+PulseBoard/
 ├── docker-compose.yml
 ├── api/                    NestJS: REST API and check scheduler
 │   └── src/

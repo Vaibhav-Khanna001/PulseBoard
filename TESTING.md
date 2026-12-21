@@ -136,7 +136,7 @@ Stop the dev servers first, then run `docker compose down -v && docker compose u
 
 | # | Test | How | Expected result |
 |---|---|---|---|
-| 6.1 | Clean clone works | `git clone <repo> /tmp/pb && cd /tmp/pb && cp .env.example .env && docker compose up --build` | Everything in Phase 5 passes with no manual fixes |
+| 6.1 | Clean clone works | `git clone https://github.com/Vaibhav-Khanna001/PulseBoard.git /tmp/pb && cd /tmp/pb && cp .env.example .env && docker compose up --build` | Everything in Phase 5 passes with no manual fixes |
 | 6.2 | Scaffold leftovers removed | `curl -i localhost:8080/api` | `404` (the "Hello World" route is gone) |
 | 6.3 | All tests pass | `cd api && npm test` and `cd web && npm run build` | Both exit 0 |
 | 6.4 | Lint is clean | `cd api && npm run lint` and `cd web && npm run lint` | No errors |

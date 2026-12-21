@@ -10,7 +10,8 @@ When the user says "Phase N", do only Phase N. Commit after every numbered step 
 - Use Conventional Commits with a scope: `feat(api): ...`, `feat(web): ...`, `build: ...`, `test(api): ...`, `docs: ...`, `chore: ...`. The subject says what the step achieved, in the imperative mood, in 72 characters or fewer.
 - Each commit must leave the project building. Never commit `.env`, `node_modules` or `dist`.
 - Repo identity (set locally, never globally): `user.name = Vaibhav Khanna`, `user.email = 217721005+Vaibhav-Khanna001@users.noreply.github.com`.
-- Remote: `origin = git@college-account:Vaibhav-Khanna001/pulseboard.git`. The `college-account` SSH host alias selects the right key, so always use it rather than `github.com`. Push at the end of each phase once the GitHub repo exists.
+- Remote: `origin = git@college-account:Vaibhav-Khanna001/PulseBoard.git`. The `college-account` SSH host alias selects the right key, so always use it rather than `github.com`. Push at the end of each phase once the GitHub repo exists.
+- Naming: the project, folder and GitHub repo are `PulseBoard`. The Compose project, Docker volume, database and npm package names stay lowercase (`pulseboard`, `pulseboard-api`, `pulseboard-web`), because Docker and npm require lowercase.
 
 ## What we are building
 
@@ -39,7 +40,7 @@ PulseBoard is a self-hosted uptime monitor with a public status page. Users regi
 ## Repo layout
 
 ```
-pulseboard/
+PulseBoard/
 ├── CLAUDE.md  README.md  LICENSE  .env.example  docker-compose.yml
 ├── api/                          NestJS
 │   ├── Dockerfile  .dockerignore
