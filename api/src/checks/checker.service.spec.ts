@@ -110,4 +110,23 @@ describe('CheckerService', () => {
       error: 'ECONNREFUSED',
     });
   });
+
+  it('reports a refused connection on localhost, where IPv6 and IPv4 both fail', async () => {
+    const closed = await startServer();
+    const port = (closed.address() as AddressInfo).port;
+    await new Promise((resolve) => closed.close(resolve));
+
+    expect(await checker.check(target('', { url: `http://localhost:${port}/` }))).toMatchObject({
+      isUp: false,
+      error: 'ECONNREFUSED',
+    });
+  });
+
+  it('explains failures that have no error code, such as a blocked port', async () => {
+    // Port 9 is on the Fetch standard's blocked list, so fetch refuses before connecting.
+    expect(await checker.check(target('', { url: 'http://127.0.0.1:9/' }))).toMatchObject({
+      isUp: false,
+      error: 'bad port',
+    });
+  });
 });

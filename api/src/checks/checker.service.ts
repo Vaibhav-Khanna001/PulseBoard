@@ -53,8 +53,9 @@ export class CheckerService {
 export function describeFetchError(err: unknown, timeoutMs: number): string {
   if (!(err instanceof Error)) return 'Unknown error';
   if (err.name === 'TimeoutError') return `Timeout after ${timeoutMs} ms`;
-  // Node reports every network failure as "fetch failed"; the real reason
-  // (ECONNREFUSED, ENOTFOUND, ...) is on err.cause.
-  const cause = (err as Error & { cause?: { code?: string } }).cause;
-  return cause?.code ?? err.message;
+  // Node reports every network failure as "fetch failed"; the real reason is on
+  // err.cause: a code (ECONNREFUSED, ENOTFOUND, ...) or, for failures with no
+  // code such as a port the Fetch standard blocks, a message ("bad port").
+  const cause = (err as Error & { cause?: { code?: string; message?: string } }).cause;
+  return cause?.code ?? cause?.message ?? err.message;
 }
