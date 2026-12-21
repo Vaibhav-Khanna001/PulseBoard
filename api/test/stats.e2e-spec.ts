@@ -1,0 +1,233 @@
+// Integration test against PostgreSQL (pulseboard_test): inserts known check
+// results and asserts the exact numbers the analytics SQL must produce.
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import type { TestingModule } from '@nestjs/testing';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { DataSource, Like } from 'typeorm';
+import { CheckResult } from '../src/checks/check-result.entity.js';
+import { ChecksModule } from '../src/checks/checks.module.js';
+import { typeOrmOptions } from '../src/database.config.js';
+import { Incident } from '../src/incidents/incident.entity.js';
+import { IncidentsModule } from '../src/incidents/incidents.module.js';
+import { Monitor } from '../src/monitors/monitor.entity.js';
+import type { MonitorStatus } from '../src/monitors/monitor.types.js';
+import { StatsModule } from '../src/stats/stats.module.js';
+import { StatsService } from '../src/stats/stats.service.js';
+
+const PREFIX = 'stats-test-';
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
+
+describe('StatsService (PostgreSQL)', () => {
+  let moduleRef: TestingModule;
+  let stats: StatsService;
+  let dataSource: DataSource;
+
+  beforeAll(async () => {
+    moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env', '../.env'] }),
+        TypeOrmModule.forRootAsync({ inject: [ConfigService], useFactory: typeOrmOptions }),
+        ChecksModule,
+        IncidentsModule,
+        StatsModule,
+      ],
+    }).compile();
+    stats = moduleRef.get(StatsService);
+    dataSource = moduleRef.get(DataSource);
+  });
+
+  afterEach(async () => {
+    await dataSource.getRepository(Monitor).delete({ name: Like(`${PREFIX}%`) });
+  });
+
+  afterAll(() => moduleRef.close());
+
+  const createMonitor = (name: string, overrides: Partial<Monitor> = {}) =>
+    dataSource
+      .getRepository(Monitor)
+      .save(
+        dataSource
+          .getRepository(Monitor)
+          .create({ name: `${PREFIX}${name}`, url: 'https://example.com', ...overrides }),
+      );
+
+  /** Inserts checks with explicit timestamps (checkedAt is normally set by the database). */
+  const insertChecks = (
+    monitorId: string,
+    checks: { minutesAgo: number; isUp: boolean; ms?: number }[],
+  ) =>
+    dataSource
+      .createQueryBuilder()
+      .insert()
+      .into(CheckResult)
+      .values(
+        checks.map((c) => ({
+          monitorId,
+          checkedAt: minutesAgo(c.minutesAgo),
+          isUp: c.isUp,
+          statusCode: c.isUp ? 200 : 500,
+          responseTimeMs: c.ms ?? null,
+          error: c.isUp ? null : 'HTTP 500',
+        })),
+      )
+      .execute();
+
+  describe('monitorStats', () => {
+    it('computes uptime, average and p95 from successful checks only', async () => {
+      const m = await createMonitor('summary');
+      // 8 successes at 100..800 ms and 2 failures, all within the last hour.
+      await insertChecks(m.id, [
+        ...[100, 200, 300, 400, 500, 600, 700, 800].map((ms, i) => ({
+          minutesAgo: 5 + i,
+          isUp: true,
+          ms,
+        })),
+        { minutesAgo: 20, isUp: false, ms: 5000 },
+        { minutesAgo: 21, isUp: false },
+      ]);
+
+      const result = await stats.monitorStats(m.id, '1h');
+
+      expect(result).toMatchObject({
+        range: '1h',
+        totalChecks: 10,
+        uptimePct: 80,
+        avgMs: 450, // failures' latency is ignored
+        p95Ms: 765, // percentile_cont interpolates: 700 + 0.65 * 100
+      });
+    });
+
+    it('only counts checks inside the range', async () => {
+      const m = await createMonitor('window');
+      await insertChecks(m.id, [
+        { minutesAgo: 10, isUp: true, ms: 100 },
+        { minutesAgo: 90, isUp: false }, // outside 1h, inside 24h
+      ]);
+
+      expect(await stats.monitorStats(m.id, '1h')).toMatchObject({ totalChecks: 1, uptimePct: 100 });
+      expect(await stats.monitorStats(m.id, '24h')).toMatchObject({ totalChecks: 2, uptimePct: 50 });
+    });
+
+    it('groups the series into buckets, oldest first', async () => {
+      const m = await createMonitor('series');
+      await insertChecks(m.id, [
+        { minutesAgo: 30, isUp: true, ms: 100 },
+        { minutesAgo: 30, isUp: false },
+        { minutesAgo: 10, isUp: true, ms: 300 },
+      ]);
+
+      const { series } = await stats.monitorStats(m.id, '1h');
+
+      expect(series).toHaveLength(2);
+      expect(series[0]).toMatchObject({ avgMs: 100, uptimePct: 50, checks: 2 });
+      expect(series[1]).toMatchObject({ avgMs: 300, uptimePct: 100, checks: 1 });
+      expect(series[0].bucket.getTime()).toBeLessThan(series[1].bucket.getTime());
+      expect(series[0].bucket.getUTCSeconds()).toBe(0); // aligned to whole minutes
+    });
+
+    it('returns nulls, not zeros, when there are no checks', async () => {
+      const m = await createMonitor('empty');
+      expect(await stats.monitorStats(m.id, '24h')).toEqual({
+        range: '24h',
+        totalChecks: 0,
+        uptimePct: null,
+        avgMs: null,
+        p95Ms: null,
+        series: [],
+      });
+    });
+  });
+
+  it('lists recent checks newest first, up to the limit', async () => {
+    const m = await createMonitor('recent');
+    await insertChecks(m.id, [
+      { minutesAgo: 3, isUp: true, ms: 1 },
+      { minutesAgo: 2, isUp: true, ms: 2 },
+      { minutesAgo: 1, isUp: false },
+    ]);
+
+    const checks = await stats.recentChecks(m.id, 2);
+
+    expect(checks.map((c) => c.isUp)).toEqual([false, true]);
+    expect(typeof checks[0].id).toBe('string');
+  });
+
+  it('reports incident durations, counting ongoing ones up to now', async () => {
+    const m = await createMonitor('incidents');
+    await dataSource.getRepository(Incident).insert([
+      { monitorId: m.id, startedAt: minutesAgo(60), resolvedAt: minutesAgo(50), cause: 'HTTP 500' },
+      { monitorId: m.id, startedAt: minutesAgo(5), resolvedAt: null, cause: 'ECONNREFUSED' },
+    ]);
+
+    const [ongoing, resolved] = await stats.incidents(m.id);
+
+    expect(ongoing).toMatchObject({ cause: 'ECONNREFUSED', resolvedAt: null });
+    expect(ongoing.durationSeconds).toBeGreaterThanOrEqual(299);
+    expect(resolved).toMatchObject({ cause: 'HTTP 500', durationSeconds: 600 });
+  });
+
+  it('returns the last N results per monitor, oldest first, in one query', async () => {
+    const a = await createMonitor('a');
+    const b = await createMonitor('b');
+    await insertChecks(a.id, [
+      { minutesAgo: 4, isUp: true },
+      { minutesAgo: 3, isUp: false },
+      { minutesAgo: 2, isUp: true },
+      { minutesAgo: 1, isUp: false },
+    ]);
+
+    const recent = await stats.recentByMonitor([a.id, b.id], 3);
+
+    expect(recent.get(a.id)).toEqual([false, true, false]);
+    expect(recent.get(b.id)).toEqual([]); // no checks yet
+  });
+
+  it('computes 24h uptime for many monitors at once', async () => {
+    const a = await createMonitor('up');
+    const b = await createMonitor('half');
+    const c = await createMonitor('none');
+    await insertChecks(a.id, [{ minutesAgo: 1, isUp: true }]);
+    await insertChecks(b.id, [
+      { minutesAgo: 1, isUp: true },
+      { minutesAgo: 2, isUp: false },
+      { minutesAgo: 60 * 25, isUp: false }, // older than 24h
+    ]);
+
+    const uptime = await stats.uptime24h([a.id, b.id, c.id]);
+
+    expect(uptime.get(a.id)).toBe(100);
+    expect(uptime.get(b.id)).toBe(50);
+    expect(uptime.has(c.id)).toBe(false);
+  });
+
+  describe('statusPage', () => {
+    const statusOf = async (ids: string[]) => {
+      const page = await stats.statusPage();
+      return { ...page, monitors: page.monitors.filter((m) => ids.includes(m.id)) };
+    };
+
+    it('shows only public, active monitors, and never their URLs', async () => {
+      const shown = await createMonitor('shown', { status: 'UP' });
+      const hidden = await createMonitor('hidden', { isPublic: false });
+      const paused = await createMonitor('paused', { isActive: false, status: 'PAUSED' });
+
+      const page = await statusOf([shown.id, hidden.id, paused.id]);
+
+      expect(page.monitors.map((m) => m.id)).toEqual([shown.id]);
+      expect(Object.keys(page.monitors[0]).sort()).toEqual(
+        ['id', 'name', 'recent', 'status', 'uptime24h'].sort(),
+      );
+      expect(JSON.stringify(page)).not.toContain('example.com');
+    });
+
+    it.each<[MonitorStatus[], string]>([
+      [['UP', 'UP'], 'OPERATIONAL'],
+      [['UP', 'DOWN'], 'PARTIAL_OUTAGE'],
+      [['DOWN', 'DOWN'], 'MAJOR_OUTAGE'],
+    ])('reports %j as %s', async (statuses, overall) => {
+      for (const [i, status] of statuses.entries()) await createMonitor(`overall-${i}`, { status });
+      expect((await stats.statusPage()).overall).toBe(overall);
+    });
+  });
+});
