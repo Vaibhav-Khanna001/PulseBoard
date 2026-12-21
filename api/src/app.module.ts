@@ -5,6 +5,7 @@ import { SnakeNamingStrategy } from 'typeorm-naming-strategies';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { ChecksModule } from './checks/checks.module.js';
+import { HealthModule } from './health/health.module.js';
 import { IncidentsModule } from './incidents/incidents.module.js';
 import { MonitorsModule } from './monitors/monitors.module.js';
 
@@ -30,6 +31,7 @@ import { MonitorsModule } from './monitors/monitors.module.js';
     MonitorsModule,
     ChecksModule,
     IncidentsModule,
+    HealthModule,
   ],
   controllers: [AppController],
   providers: [AppService],
