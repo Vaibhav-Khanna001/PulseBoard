@@ -19,8 +19,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#engineering-highlights">Engineering highlights</a> ·
-  <a href="#api">API</a> ·
-  <a href="TESTING.md">Testing</a>
+  <a href="#api">API</a>
 </p>
 
 </div>
@@ -190,8 +189,6 @@ cd web && npm install && npm run dev           # http://localhost:5173 (proxies 
 cd api && npm test                             # unit tests
 docker compose down -v                         # reset the database
 ```
-
-[TESTING.md](TESTING.md) lists the test cases for every build phase, with how to run each one and the expected results.
 
 ### Environment variables
 
