@@ -20,15 +20,14 @@
   <a href="#architecture">Architecture</a> ·
   <a href="#engineering-highlights">Engineering highlights</a> ·
   <a href="#api">API</a> ·
-  <a href="TESTING.md">Testing</a> ·
-  <a href="#implementation-plan">Build log</a>
+  <a href="TESTING.md">Testing</a>
 </p>
 
 </div>
 
 PulseBoard checks your websites and APIs on a schedule and records their response times. It detects outages automatically and publishes a status page you can share with your customers.
 
-<!-- After Phase 6, replace this comment with: ![PulseBoard dashboard](docs/dashboard.png) -->
+<!-- Screenshot: ![PulseBoard dashboard](docs/dashboard.png) -->
 
 ## The problem
 
@@ -225,75 +224,12 @@ PulseBoard/
         └── pages/          Dashboard, MonitorDetail, Status
 ```
 
-## Implementation plan
-
-Built in a 2-hour timebox. Each phase ends with a working, committed state.
-
-| Phase | Goal | Time | Clock |
-|---|---|---|---|
-| 0 | Scaffold: API, web app and PostgreSQL in Docker | 10 min | 0:10 |
-| 1 | Schema and monitor CRUD with validation | 20 min | 0:30 |
-| 2 | Check engine: scheduler, checker, incidents, demo data | 25 min | 0:55 |
-| 3 | Analytics and public status APIs, Swagger | 15 min | 1:10 |
-| 4 | React dashboard, detail page and status page | 30 min | 1:40 |
-| 5 | Dockerize the full stack | 10 min | 1:50 |
-| 6 | Verify from a clean clone, screenshots, polish | 10 min | 2:00 |
-
-### Phase 0: Scaffold
-*Goal: empty but running apps and a database.*
-- [x] Git repo, `.gitignore`, `.env.example`, MIT `LICENSE`
-- [x] NestJS app in `api/` (strict mode, global `/api` prefix)
-- [x] React + TypeScript app in `web/` with Vite
-- [x] PostgreSQL 16 in Docker Compose with a health check
-
-### Phase 1: Schema and monitor CRUD
-*Goal: monitors can be created and managed through a validated REST API.*
-- [ ] TypeORM with snake_case naming and config from the environment
-- [ ] `monitors`, `check_results` and `incidents` tables with their indexes
-- [ ] Validated DTOs, CRUD endpoints, pause and resume
-- [ ] `GET /api/health` checks the database
-
-### Phase 2: Check engine
-*Goal: monitors are checked on schedule, and incidents open and close by themselves.*
-- [ ] HTTP checker with a timeout for each check
-- [ ] Incident state machine as a pure function, with unit tests
-- [ ] Scheduler that claims due monitors with `FOR UPDATE SKIP LOCKED` and checks them concurrently
-- [ ] Check result, status change and incident written in one transaction
-- [ ] "Check now" endpoint
-- [ ] Demo mode: flaky and failing endpoints, plus seeded monitors
-
-### Phase 3: Analytics and status APIs
-*Goal: the numbers behind every screen.*
-- [ ] Uptime %, average and p95 latency, and a time-bucketed series for 1h, 24h and 7d
-- [ ] Monitor list with 24h uptime and the last 30 checks, without N+1 queries
-- [ ] Public `/api/status` endpoint
-- [ ] Swagger at `/api/docs`
-
-### Phase 4: React UI
-*Goal: a dashboard that updates itself and a page you can share.*
-- [ ] Typed API client and TanStack Query hooks with polling
-- [ ] Dashboard: summary counts, monitor cards with uptime bars, add-monitor form
-- [ ] Monitor detail: stat tiles, latency chart, incidents, recent checks, actions
-- [ ] Public status page with an overall banner and per-service uptime bars
-
-### Phase 5: Docker
-*Goal: the whole stack starts with one command.*
-- [ ] Multi-stage Dockerfiles for `api` and `web`
-- [ ] Nginx with an SPA fallback and an `/api` reverse proxy
-- [ ] Compose with health checks and start-up ordering
-
-### Phase 6: Polish
-*Goal: anyone can clone the repo and see it working.*
-- [ ] Verify from a clean clone
-- [ ] Screenshots in `docs/`
-- [ ] Remove scaffold leftovers
-
 ## Trade-offs and next steps
 
-These choices were deliberate given the timebox:
+These choices were deliberate, to keep the first version small:
 
 - **Polling, not push.** The UI refreshes every 10 s through TanStack Query, which is simple and cache-friendly. Server-Sent Events are the next step.
-- **Schema sync instead of migrations.** TypeORM `synchronize` kept the build within the timebox. Production would run versioned migrations with `DB_SYNC=false`.
+- **Schema sync instead of migrations.** TypeORM `synchronize` keeps the first version simple. Production would run versioned migrations with `DB_SYNC=false`.
 - **No authentication.** PulseBoard assumes a single team self-hosting it on a private network. JWT auth on write routes is planned, and `/status` stays public.
 - **Check history grows without limit.** That is fine for a demo. Production would roll up old checks or partition `check_results` by month.
 - **SSRF.** The server fetches URLs that users supply. A multi-tenant deployment would have to block private and loopback addresses. Demo mode needs `localhost`, so it allows them.
