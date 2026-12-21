@@ -1,19 +1,28 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMonitors } from '../api/hooks.ts'
 import type { MonitorListItem, MonitorStatus } from '../api/types.ts'
 import { MonitorCard } from '../components/MonitorCard.tsx'
+import { MonitorForm } from '../components/MonitorForm.tsx'
 import { EmptyState, ErrorPanel, Skeleton } from '../components/QueryState.tsx'
 import { StatTile } from '../components/StatTile.tsx'
 import { StatusDot } from '../components/StatusBadge.tsx'
+import { primaryButton } from '../lib/styles.ts'
 import { useNow } from '../lib/useNow.ts'
 
 export function DashboardPage() {
   const monitors = useMonitors()
   const now = useNow()
+  const [adding, setAdding] = useState(false)
+  const addButton = (
+    <button type="button" onClick={() => setAdding(true)} className={primaryButton}>
+      Add monitor
+    </button>
+  )
 
   return (
     <div className="space-y-6">
-      <PageHeader count={monitors.data?.length} action={null} />
+      <PageHeader count={monitors.data?.length} action={addButton} />
+      {adding && <MonitorForm onClose={() => setAdding(false)} />}
 
       {monitors.isPending ? (
         <LoadingDashboard />
@@ -21,7 +30,8 @@ export function DashboardPage() {
         <ErrorPanel title="Could not load monitors" error={monitors.error} onRetry={() => void monitors.refetch()} />
       ) : monitors.data.length === 0 ? (
         <EmptyState title="No monitors yet">
-          Add an HTTP endpoint and PulseBoard will start checking it right away.
+          <p>Add an HTTP endpoint and PulseBoard will start checking it right away.</p>
+          <div className="mt-4">{addButton}</div>
         </EmptyState>
       ) : (
         <>
