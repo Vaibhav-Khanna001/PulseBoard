@@ -1,0 +1,123 @@
+// Integration test against the real PostgreSQL (docker compose up -d db) and a
+// local HTTP server whose response we control. Covers the whole recording path:
+// check result, status change and incident lifecycle, written in one transaction.
+import { createServer } from 'node:http';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import type { TestingModule } from '@nestjs/testing';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { DataSource, Like } from 'typeorm';
+import { CheckRunnerService } from '../src/checks/check-runner.service.js';
+import { CheckResult } from '../src/checks/check-result.entity.js';
+import { ChecksModule } from '../src/checks/checks.module.js';
+import { typeOrmOptions } from '../src/database.config.js';
+import { Incident } from '../src/incidents/incident.entity.js';
+import { IncidentsModule } from '../src/incidents/incidents.module.js';
+import { Monitor } from '../src/monitors/monitor.entity.js';
+
+const PREFIX = 'check-runner-test-';
+
+describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
+  let moduleRef: TestingModule;
+  let runner: CheckRunnerService;
+  let dataSource: DataSource;
+  let server: Server;
+  let url: string;
+  let nextStatus = 200; // what the fake endpoint answers next
+
+  beforeAll(async () => {
+    server = createServer((_req, res) => res.writeHead(nextStatus).end());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+
+    moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env', '../.env'] }),
+        TypeOrmModule.forRootAsync({ inject: [ConfigService], useFactory: typeOrmOptions }),
+        ChecksModule,
+        IncidentsModule,
+      ],
+    }).compile();
+    runner = moduleRef.get(CheckRunnerService);
+    dataSource = moduleRef.get(DataSource);
+  });
+
+  afterEach(async () => {
+    await dataSource.getRepository(Monitor).delete({ name: Like(`${PREFIX}%`) });
+  });
+
+  afterAll(async () => {
+    await moduleRef.close();
+    server.closeAllConnections();
+    server.close();
+  });
+
+  const createMonitor = (overrides: Partial<Monitor> = {}) =>
+    dataSource.getRepository(Monitor).save(
+      dataSource.getRepository(Monitor).create({
+        name: `${PREFIX}${Date.now()}`,
+        url,
+        failureThreshold: 2,
+        ...overrides,
+      }),
+    );
+
+  const reload = (id: string) => dataSource.getRepository(Monitor).findOneByOrFail({ id });
+  const incidents = (monitorId: string) =>
+    dataSource.getRepository(Incident).find({ where: { monitorId }, order: { startedAt: 'ASC' } });
+
+  it('records the check and marks a healthy monitor UP', async () => {
+    const m = await createMonitor();
+    nextStatus = 200;
+
+    const check = await runner.runAndRecord(m.id);
+
+    expect(check).toMatchObject({ monitorId: m.id, isUp: true, statusCode: 200 });
+    expect(await reload(m.id)).toMatchObject({
+      status: 'UP',
+      consecutiveFailures: 0,
+      lastResponseTimeMs: check?.responseTimeMs,
+    });
+  });
+
+  it('opens one incident after the threshold and resolves it on recovery', async () => {
+    const m = await createMonitor();
+    nextStatus = 500;
+
+    await runner.runAndRecord(m.id); // failure 1: under threshold
+    expect((await reload(m.id)).status).toBe('PENDING');
+    expect(await incidents(m.id)).toHaveLength(0);
+
+    await runner.runAndRecord(m.id); // failure 2: DOWN, incident opens
+    await runner.runAndRecord(m.id); // failure 3: still DOWN, no new incident
+    expect(await reload(m.id)).toMatchObject({ status: 'DOWN', consecutiveFailures: 3 });
+    const open = await incidents(m.id);
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ resolvedAt: null, cause: 'HTTP 500' });
+
+    nextStatus = 200;
+    await runner.runAndRecord(m.id); // recovery: incident resolves
+    expect(await reload(m.id)).toMatchObject({ status: 'UP', consecutiveFailures: 0 });
+    const [resolved] = await incidents(m.id);
+    expect(resolved.resolvedAt).toBeInstanceOf(Date);
+
+    const checks = await dataSource.getRepository(CheckResult).countBy({ monitorId: m.id });
+    expect(checks).toBe(4);
+  });
+
+  it('opens exactly one incident when many failing checks finish at once', async () => {
+    const m = await createMonitor({ failureThreshold: 1 });
+    nextStatus = 503;
+
+    await Promise.all(Array.from({ length: 10 }, () => runner.runAndRecord(m.id)));
+
+    expect(await incidents(m.id)).toHaveLength(1);
+    expect(await reload(m.id)).toMatchObject({ status: 'DOWN', consecutiveFailures: 10 });
+  });
+
+  it('returns null for a monitor that no longer exists', async () => {
+    expect(await runner.runAndRecord('00000000-0000-4000-8000-000000000000')).toBeNull();
+  });
+});
