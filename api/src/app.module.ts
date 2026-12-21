@@ -10,6 +10,7 @@ import { DemoModule } from './demo/demo.module.js';
 import { HealthModule } from './health/health.module.js';
 import { IncidentsModule } from './incidents/incidents.module.js';
 import { MonitorsModule } from './monitors/monitors.module.js';
+import { StatsModule } from './stats/stats.module.js';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { MonitorsModule } from './monitors/monitors.module.js';
     MonitorsModule,
     ChecksModule,
     IncidentsModule,
+    StatsModule,
     HealthModule,
 
     // Simulated services and seed data, only when DEMO_MODE=true.
