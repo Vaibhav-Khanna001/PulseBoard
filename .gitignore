@@ -16,5 +16,6 @@ coverage/
 .vscode/*
 !.vscode/extensions.json
 
-# Local AI assistant instructions (kept out of the public repo)
+# Local-only docs (kept out of the public repo)
 CLAUDE.md
+TESTING.md
