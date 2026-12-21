@@ -1,0 +1,40 @@
+import { Link, NavLink, Outlet } from 'react-router'
+import { REFRESH_MS } from '../api/hooks.ts'
+import { Logo } from './Logo.tsx'
+
+const navLink = ({ isActive }: { isActive: boolean }) =>
+  `rounded-md px-3 py-1.5 text-sm font-medium ${isActive ? 'bg-black/5 text-ink' : 'text-ink-muted hover:text-ink'}`
+
+/** Shell for the operator views. The public status page deliberately has none of this. */
+export function AppLayout() {
+  return (
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-10 border-b border-black/10 bg-surface/90 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4 sm:px-6">
+          <Link to="/" className="flex items-center gap-2 font-semibold tracking-tight">
+            <Logo />
+            PulseBoard
+          </Link>
+          <nav className="flex items-center gap-1" aria-label="Main">
+            <NavLink to="/" end className={navLink}>
+              Monitors
+            </NavLink>
+            <a href="/status" target="_blank" rel="noreferrer" className={navLink({ isActive: false })}>
+              Status page ↗
+            </a>
+            <a href="/api/docs" target="_blank" rel="noreferrer" className={navLink({ isActive: false })}>
+              API docs ↗
+            </a>
+          </nav>
+          <p className="ml-auto hidden items-center gap-2 text-xs text-ink-muted sm:flex">
+            <span className="size-1.5 rounded-full bg-up" aria-hidden="true" />
+            Live, refreshes every {REFRESH_MS / 1000}s
+          </p>
+        </div>
+      </header>
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+        <Outlet />
+      </main>
+    </div>
+  )
+}

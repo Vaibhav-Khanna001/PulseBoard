@@ -1,0 +1,16 @@
+import type { MonitorStatus } from '../api/types.ts'
+
+export const STATUS_LABEL: Record<MonitorStatus, string> = {
+  UP: 'Up',
+  DOWN: 'Down',
+  PENDING: 'Pending',
+  PAUSED: 'Paused',
+}
+
+/** Tailwind background class per status. Always shown next to STATUS_LABEL, never alone. */
+export const STATUS_DOT: Record<MonitorStatus, string> = {
+  UP: 'bg-up',
+  DOWN: 'bg-down',
+  PENDING: 'bg-pending',
+  PAUSED: 'bg-paused',
+}

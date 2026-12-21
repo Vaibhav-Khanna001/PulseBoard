@@ -56,3 +56,7 @@ async function readErrorMessages(res: Response): Promise<string[]> {
   }
   return [`Request failed (HTTP ${res.status})`]
 }
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Something went wrong.'
+}
