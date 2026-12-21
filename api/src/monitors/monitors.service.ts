@@ -64,6 +64,32 @@ export class MonitorsService {
     });
   }
 
+  /**
+   * Atomically claims up to `limit` monitors that are due for a check and pushes
+   * their next_check_at forward by their interval, in one statement.
+   *
+   * FOR UPDATE SKIP LOCKED makes this safe with many API replicas: a row another
+   * replica is claiming right now is skipped instead of waited on, so every due
+   * monitor is handed to exactly one caller. No Redis or queue is needed, and the
+   * schedule survives restarts because it lives in the database.
+   */
+  async claimDue(limit: number): Promise<string[]> {
+    // For UPDATE statements TypeORM's Postgres driver returns [rows, affectedCount].
+    const [rows] = (await this.dataSource.query(
+      `UPDATE monitors m
+          SET next_check_at = now() + make_interval(secs => m.interval_seconds)
+        WHERE m.id IN (
+              SELECT id FROM monitors
+               WHERE is_active AND next_check_at <= now()
+               ORDER BY next_check_at
+               LIMIT $1
+               FOR UPDATE SKIP LOCKED)
+    RETURNING m.id`,
+      [limit],
+    )) as [{ id: string }[], number];
+    return rows.map((r) => r.id);
+  }
+
   async remove(id: string): Promise<void> {
     // Check results and incidents go with it (ON DELETE CASCADE).
     const result = await this.monitors.delete({ id });
