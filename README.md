@@ -94,8 +94,10 @@ The REST API and the scheduler run in the same NestJS process. The scheduler kee
 | **Invariants enforced by the database** | A unique partial index (`WHERE resolved_at IS NULL`) makes two open incidents for the same monitor impossible. Each check result, status change and incident is written in one transaction while the monitor row is locked; a test fires ten failing checks at once and expects exactly one incident. CHECK constraints reject out-of-range settings even if a code path skips validation. |
 | **No locks held during network calls** | The HTTP check runs first. The short transaction that records it starts only after the check finishes, so a slow endpoint never holds a database lock. |
 | **Analytics in SQL** | The SQL queries compute the stats instead of JavaScript: p95 with `percentile_cont`, uptime with `count(*) FILTER (...)`, time buckets with `date_bin`, and the last N checks per monitor with a `LATERAL` join. A `(monitor_id, checked_at)` index backs all of them. |
-| **Isolated, bounded checks** | Each check has its own timeout (`AbortSignal.timeout`), and checks run under `Promise.allSettled`, so one slow or dead endpoint never stalls the others. |
+| **Isolated, bounded checks** | Each check has its own timeout (`AbortSignal.timeout`) and runs in the background, up to 200 at once per replica, and the same monitor is never checked twice at the same time. A slow or dead endpoint never delays the others. |
 | **Production-shaped containers** | Multi-stage images and a non-root API user. Nginx serves the SPA and reverse-proxies `/api`, so the app is same-origin and needs no CORS. Health checks and `depends_on: service_healthy` control start-up order. |
+| **A UI that never overstates health** | Minutes where every check failed, or where no checks ran, show as gaps in the latency chart, not as zeros. When the API stops responding, the "Live" indicator switches to "Reconnecting", and pages keep their last data with a notice, then recover on their own. Validation rules live only on the server, and the form shows its messages. |
+| **Small public bundle** | The detail page, the only one with charts, is lazy-loaded. The dashboard and public status page download 100 kB of gzipped JavaScript instead of 218 kB. |
 | **Safe public surface** | `/status` returns only the monitors marked public, and never their URLs. |
 
 ## Tech stack
