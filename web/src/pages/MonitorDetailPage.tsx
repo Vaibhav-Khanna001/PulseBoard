@@ -1,3 +1,315 @@
+import { useState, type ReactNode } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { ApiError, errorMessage } from '../api/client.ts'
+import { useCheckNow, useChecks, useDeleteMonitor, useIncidents, useMonitor, useStats, useUpdateMonitor } from '../api/hooks.ts'
+import { STATS_RANGES, type Monitor, type StatsRange } from '../api/types.ts'
+import { LatencyChart } from '../components/LatencyChart.tsx'
+import { MonitorForm } from '../components/MonitorForm.tsx'
+import { EmptyState, ErrorPanel, Skeleton } from '../components/QueryState.tsx'
+import { StatTile } from '../components/StatTile.tsx'
+import { StatusBadge, StatusDot } from '../components/StatusBadge.tsx'
+import { formatDateTime, formatDuration, formatInterval, formatMs, formatPct, formatTime, timeAgo } from '../lib/format.ts'
+import { dangerButton, primaryButton, secondaryButton } from '../lib/styles.ts'
+import { useNow } from '../lib/useNow.ts'
+import { NotFoundPage } from './NotFoundPage.tsx'
+
+function isRange(value: string | null): value is StatsRange {
+  return STATS_RANGES.some((r) => r === value)
+}
+
 export function MonitorDetailPage() {
-  return <h1 className="text-xl font-semibold">MonitorDetailPage</h1>
+  const { id = '' } = useParams()
+  const monitor = useMonitor(id)
+
+  if (monitor.isPending) return <DetailSkeleton />
+  if (monitor.error instanceof ApiError && monitor.error.isClientError) {
+    return <NotFoundPage title="Monitor not found" />
+  }
+  if (!monitor.data) {
+    return <ErrorPanel title="Could not load this monitor" error={monitor.error} onRetry={() => void monitor.refetch()} />
+  }
+  return <MonitorDetail monitor={monitor.data} stale={monitor.isError} />
+}
+
+function MonitorDetail({ monitor, stale }: { monitor: Monitor; stale: boolean }) {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rangeParam = searchParams.get('range')
+  const range: StatsRange = isRange(rangeParam) ? rangeParam : '1h'
+  const now = useNow()
+
+  return (
+    <div className="space-y-6">
+      <Link to="/" className="text-sm text-ink-muted hover:text-ink">
+        ← All monitors
+      </Link>
+
+      <Header monitor={monitor} now={now} />
+      {stale && <ErrorPanel title="Showing the last data received" error={new Error("Can't reach the PulseBoard API right now.")} />}
+
+      {monitor.status === 'PAUSED' && (
+        <p className="rounded-xl border border-paused/50 bg-paused/10 px-4 py-3 text-sm">
+          <strong className="font-medium">Monitoring is paused.</strong> No checks run and no incidents open until you
+          resume it.
+        </p>
+      )}
+
+      <div className="flex items-center justify-between gap-4">
+        <h2 className="font-semibold">Performance</h2>
+        <RangeTabs value={range} onChange={(r) => setSearchParams({ range: r }, { replace: true })} />
+      </div>
+
+      <StatsSection id={monitor.id} range={range} now={now} />
+
+      <IncidentsSection id={monitor.id} now={now} />
+      <ChecksSection id={monitor.id} />
+    </div>
+  )
+}
+
+function Header({ monitor, now }: { monitor: Monitor; now: number }) {
+  const navigate = useNavigate()
+  const [editing, setEditing] = useState(false)
+  const checkNow = useCheckNow(monitor.id)
+  const update = useUpdateMonitor(monitor.id)
+  const remove = useDeleteMonitor()
+  const lastCheck = checkNow.data
+
+  const onDelete = () => {
+    const ok = window.confirm(`Delete "${monitor.name}"? Its check history and incidents are deleted too.`)
+    if (ok) remove.mutate(monitor.id, { onSuccess: () => void navigate('/', { replace: true }) })
+  }
+
+  const actionError = checkNow.error ?? update.error ?? remove.error
+
+  return (
+    <section className="rounded-xl border border-black/10 bg-surface p-5">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight">{monitor.name}</h1>
+            <StatusBadge status={monitor.status} />
+          </div>
+          <a
+            href={monitor.url}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-1 block truncate text-sm text-ink-muted underline-offset-4 hover:text-ink hover:underline"
+          >
+            {monitor.method} {monitor.url}
+          </a>
+          <p className="mt-2 text-sm text-ink-muted">
+            Every {formatInterval(monitor.intervalSeconds)} · timeout {formatMs(monitor.timeoutMs)} · down after{' '}
+            {monitor.failureThreshold} {monitor.failureThreshold === 1 ? 'failure' : 'failures'} · expects{' '}
+            {monitor.expectedStatus ?? 'any status below 400'} · {monitor.isPublic ? 'public' : 'private'} · last
+            checked {timeAgo(monitor.lastCheckedAt, now)}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={primaryButton} disabled={checkNow.isPending} onClick={() => checkNow.mutate()}>
+            {checkNow.isPending ? 'Checking…' : 'Check now'}
+          </button>
+          <button
+            type="button"
+            className={secondaryButton}
+            disabled={update.isPending}
+            onClick={() => update.mutate({ isActive: !monitor.isActive })}
+          >
+            {monitor.isActive ? 'Pause' : 'Resume'}
+          </button>
+          <button type="button" className={secondaryButton} onClick={() => setEditing(true)}>
+            Edit
+          </button>
+          <button type="button" className={dangerButton} disabled={remove.isPending} onClick={onDelete}>
+            Delete
+          </button>
+        </div>
+      </div>
+
+      {lastCheck && !checkNow.isPending && (
+        <p role="status" className="mt-4 flex items-center gap-2 rounded-lg bg-page px-3 py-2 text-sm">
+          <StatusDot status={lastCheck.isUp ? 'UP' : 'DOWN'} />
+          Checked just now: <strong className="font-medium">{lastCheck.isUp ? 'Up' : 'Down'}</strong>
+          {lastCheck.statusCode !== null && ` · HTTP ${lastCheck.statusCode}`}
+          {lastCheck.responseTimeMs !== null && ` · ${formatMs(lastCheck.responseTimeMs)}`}
+          {lastCheck.error && !lastCheck.isUp && ` · ${lastCheck.error}`}
+        </p>
+      )}
+      {actionError && (
+        <p role="alert" className="mt-4 rounded-lg border border-down/30 bg-down/5 px-3 py-2 text-sm">
+          {errorMessage(actionError)}
+        </p>
+      )}
+
+      {editing && <MonitorForm monitor={monitor} onClose={() => setEditing(false)} />}
+    </section>
+  )
+}
+
+function RangeTabs({ value, onChange }: { value: StatsRange; onChange: (range: StatsRange) => void }) {
+  return (
+    <div role="group" aria-label="Time range" className="inline-flex rounded-lg border border-black/10 bg-surface p-0.5">
+      {STATS_RANGES.map((r) => (
+        <button
+          key={r}
+          type="button"
+          aria-pressed={r === value}
+          onClick={() => onChange(r)}
+          className={`rounded-md px-3 py-1 text-sm font-medium ${
+            r === value ? 'bg-ink text-white' : 'text-ink-muted hover:text-ink'
+          }`}
+        >
+          {r}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function StatsSection({ id, range, now }: { id: string; range: StatsRange; now: number }) {
+  const stats = useStats(id, range)
+
+  if (stats.isPending) {
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-[94px]" />
+          ))}
+        </div>
+        <Skeleton className="h-[300px]" />
+      </div>
+    )
+  }
+  if (!stats.data) return <ErrorPanel title="Could not load statistics" error={stats.error} />
+
+  const s = stats.data
+  return (
+    <div className={`space-y-4 transition-opacity ${stats.isPlaceholderData ? 'opacity-60' : ''}`} aria-busy={stats.isPlaceholderData}>
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatTile label="Uptime" value={formatPct(s.uptimePct)} hint={`last ${s.range}`} />
+        <StatTile label="Avg response" value={formatMs(s.avgMs)} hint="successful checks" />
+        <StatTile label="P95 response" value={formatMs(s.p95Ms)} hint="95% were faster" />
+        <StatTile label="Checks" value={s.totalChecks.toLocaleString()} hint={`last ${s.range}`} />
+      </div>
+      <Card title="Response time" subtitle="Average of successful checks; gaps mean every check in that period failed.">
+        {s.series.length === 0 ? (
+          <EmptyState title="No checks in this range yet" />
+        ) : (
+          <LatencyChart series={s.series} range={s.range} p95Ms={s.p95Ms} now={now} />
+        )}
+      </Card>
+    </div>
+  )
+}
+
+function IncidentsSection({ id, now }: { id: string; now: number }) {
+  const incidents = useIncidents(id)
+  return (
+    <Card title="Incidents" subtitle="Opened when the failure threshold is reached, resolved by the next successful check.">
+      {incidents.isPending ? (
+        <Skeleton className="h-24" />
+      ) : !incidents.data ? (
+        <ErrorPanel error={incidents.error} />
+      ) : incidents.data.length === 0 ? (
+        <p className="py-6 text-center text-sm text-ink-muted">No incidents. Every check so far has passed or recovered before the threshold.</p>
+      ) : (
+        <Table head={['Started', 'Duration', 'Resolved', 'Cause']}>
+          {incidents.data.map((incident) => (
+            <tr key={incident.id} className="border-t border-black/5">
+              <td className="px-3 py-2">{formatDateTime(incident.startedAt)}</td>
+              <td className="px-3 py-2">
+                {incident.resolvedAt ? (
+                  formatDuration(incident.durationSeconds)
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <StatusDot status="DOWN" pulse />
+                    Ongoing · {formatDuration((now - Date.parse(incident.startedAt)) / 1000)}
+                  </span>
+                )}
+              </td>
+              <td className="px-3 py-2">{incident.resolvedAt ? formatDateTime(incident.resolvedAt) : '—'}</td>
+              <td className="px-3 py-2 text-ink-muted">{incident.cause}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </Card>
+  )
+}
+
+function ChecksSection({ id }: { id: string }) {
+  const checks = useChecks(id)
+  return (
+    <Card title="Recent checks" subtitle="The latest 20, newest first.">
+      {checks.isPending ? (
+        <Skeleton className="h-48" />
+      ) : !checks.data ? (
+        <ErrorPanel error={checks.error} />
+      ) : checks.data.length === 0 ? (
+        <p className="py-6 text-center text-sm text-ink-muted">No checks yet. The first one runs within a few seconds.</p>
+      ) : (
+        <Table head={['Time', 'Result', 'HTTP status', 'Response time', 'Error']}>
+          {checks.data.map((c) => (
+            <tr key={c.id} className="border-t border-black/5" data-check-id={c.id}>
+              <td className="px-3 py-2">{formatTime(c.checkedAt)}</td>
+              <td className="px-3 py-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <StatusDot status={c.isUp ? 'UP' : 'DOWN'} />
+                  {c.isUp ? 'Up' : 'Down'}
+                </span>
+              </td>
+              <td className="px-3 py-2">{c.statusCode ?? '—'}</td>
+              <td className="px-3 py-2">{formatMs(c.responseTimeMs)}</td>
+              <td className="px-3 py-2 text-ink-muted">{c.error ?? ''}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </Card>
+  )
+}
+
+function Card({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border border-black/10 bg-surface p-5">
+      <h2 className="font-semibold">{title}</h2>
+      {subtitle && <p className="mt-0.5 text-sm text-ink-muted">{subtitle}</p>}
+      <div className="mt-4">{children}</div>
+    </section>
+  )
+}
+
+function Table({ head, children }: { head: string[]; children: ReactNode }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-sm tabular-nums">
+        <thead className="text-xs text-ink-muted">
+          <tr>
+            {head.map((h) => (
+              <th key={h} className="px-3 pb-2 font-medium">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  )
+}
+
+function DetailSkeleton() {
+  return (
+    <div className="space-y-6" aria-busy="true" aria-label="Loading monitor">
+      <Skeleton className="h-5 w-32" />
+      <Skeleton className="h-[132px]" />
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-[94px]" />
+        ))}
+      </div>
+      <Skeleton className="h-[300px]" />
+    </div>
+  )
 }

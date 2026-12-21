@@ -5,7 +5,7 @@ const DASH = '—'
 
 export function formatMs(ms: number | null | undefined): string {
   if (ms == null) return DASH
-  if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`
+  if (ms >= 1000) return `${Number((ms / 1000).toFixed(2))} s` // 5000 -> 5 s, 1250 -> 1.25 s
   return `${ms} ms`
 }
 
