@@ -95,7 +95,7 @@ The REST API and the scheduler run in the same NestJS process. The scheduler kee
 | **No locks held during network calls** | The HTTP check runs first. The short transaction that records it starts only after the check finishes, so a slow endpoint never holds a database lock. |
 | **Analytics in SQL** | The SQL queries compute the stats instead of JavaScript: p95 with `percentile_cont`, uptime with `count(*) FILTER (...)`, time buckets with `date_bin`, and the last N checks per monitor with a `LATERAL` join. A `(monitor_id, checked_at)` index backs all of them. |
 | **Isolated, bounded checks** | Each check has its own timeout (`AbortSignal.timeout`) and runs in the background, up to 200 at once per replica, and the same monitor is never checked twice at the same time. A slow or dead endpoint never delays the others. |
-| **Production-shaped containers** | Multi-stage images and a non-root API user. Nginx serves the SPA and reverse-proxies `/api`, so the app is same-origin and needs no CORS. Health checks and `depends_on: service_healthy` control start-up order. |
+| **Production-shaped containers** | Multi-stage images (API 353 MB, web 73 MB) and a non-root API user. nginx serves the SPA, caches hashed assets for a year and reverse-proxies `/api`, so the app is same-origin and needs no CORS. It resolves the API through Docker's DNS on each request, so it keeps working when the API container is replaced or scaled (`docker compose up --scale api=3`). Health checks and `depends_on: service_healthy` start the services in order: db, then api, then web. |
 | **A UI that never overstates health** | Minutes where every check failed, or where no checks ran, show as gaps in the latency chart, not as zeros. When the API stops responding, the "Live" indicator switches to "Reconnecting", and pages keep their last data with a notice, then recover on their own. Validation rules live only on the server, and the form shows its messages. |
 | **Small public bundle** | The detail page, the only one with charts, is lazy-loaded. The dashboard and public status page download 100 kB of gzipped JavaScript instead of 218 kB. |
 | **Safe public surface** | `/status` returns only the monitors marked public, and never their URLs. |
@@ -200,9 +200,30 @@ docker compose down -v                         # reset the database
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `pulse` / `pulse` / `pulseboard` | Database credentials |
 | `POSTGRES_PORT` | `5433` | Host port for PostgreSQL (5433 avoids clashing with a local Postgres on 5432) |
 | `DATABASE_URL` | `postgres://pulse:pulse@localhost:5433/pulseboard` | Used by the API in local development; Compose overrides it with the `db` host |
-| `PORT` | `3000` | API port |
+| `PORT` | `3000` | API port. In Docker the API is not published on the host; it is reached through nginx at `/api` |
 | `DB_SYNC` | `true` | Sync the schema from the entities (development) |
 | `DEMO_MODE` | `true` | Seeds demo monitors and enables the `/api/demo/*` endpoints |
+| `WEB_PORT` | `8080` | Host port for the Docker stack (nginx) |
+
+## Troubleshooting
+
+**A monitor shows `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` in Docker but the site works in your browser.** Your network probably inspects TLS (Zscaler, Netskope and similar), so sites are re-signed by a company certificate that your computer trusts and the container does not. PulseBoard is right to refuse it. To trust that certificate inside the API container only:
+
+1. Export your company's root certificate as PEM to `certs/corporate-ca.pem`. On macOS: `security find-certificate -c "<certificate name>" -p /Library/Keychains/System.keychain > certs/corporate-ca.pem`.
+2. Create `docker-compose.override.yml` (Compose loads it automatically):
+
+   ```yaml
+   services:
+     api:
+       environment:
+         NODE_EXTRA_CA_CERTS: /certs/corporate-ca.pem
+       volumes:
+         - ./certs:/certs:ro
+   ```
+
+3. Run `docker compose up -d`. Both files are git-ignored, so they stay on your machine.
+
+**A port is already in use.** Set `WEB_PORT` (default 8080) or `POSTGRES_PORT` (default 5433) in `.env`.
 
 ## Project structure
 

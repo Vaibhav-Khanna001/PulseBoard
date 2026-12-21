@@ -19,3 +19,7 @@ coverage/
 # Local-only docs (kept out of the public repo)
 CLAUDE.md
 TESTING.md
+
+# Machine-specific Docker settings, such as a corporate CA certificate
+docker-compose.override.yml
+certs/
