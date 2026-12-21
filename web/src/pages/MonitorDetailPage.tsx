@@ -39,6 +39,7 @@ function MonitorDetail({ monitor, stale }: { monitor: Monitor; stale: boolean })
 
   return (
     <div className="space-y-6">
+      <title>{`${monitor.name} · PulseBoard`}</title>
       <Link to="/" className="text-sm text-ink-muted hover:text-ink">
         ← All monitors
       </Link>
