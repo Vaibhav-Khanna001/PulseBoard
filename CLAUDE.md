@@ -31,9 +31,9 @@ PulseBoard is a self-hosted uptime monitor with a public status page. Users regi
 | Layer | Choice |
 |---|---|
 | Frontend | React 19, Vite, TypeScript, TanStack Query v5, React Router v7 (`react-router`), Recharts, Tailwind CSS v4 |
-| Backend | NestJS, TypeORM, `@nestjs/schedule`, `@nestjs/config`, class-validator, `@nestjs/swagger` |
+| Backend | NestJS 12 (ESM), TypeORM, `@nestjs/schedule`, `@nestjs/config`, class-validator, `@nestjs/swagger`; Vitest for tests, oxlint for lint |
 | Database | PostgreSQL 16 (needs 14+ for `date_bin`) |
-| Runtime | Node 22 LTS (native `fetch` and `AbortSignal.timeout`) |
+| Runtime | Node 22 LTS in Docker; Node 20.19+ works locally (native `fetch` and `AbortSignal.timeout`) |
 | Infra | Docker Compose with three services: `db`, `api`, and `web` (Nginx serves the SPA and proxies `/api`) |
 
 ## Repo layout
@@ -299,7 +299,7 @@ Deps (web): `react-router @tanstack/react-query recharts tailwindcss @tailwindcs
 
 1. Test from a fresh clone: clone into a temp dir, run `cp .env.example .env` and `docker compose up --build`, and fix anything that breaks.
 2. Save screenshots of the Dashboard, the Detail page and the Status page to `docs/`, and replace the screenshot placeholder in README.
-3. Remove the scaffold leftovers (`app.controller.ts`, `app.service.ts`, the Vite demo assets), stray `console.log`s and dead code.
+3. Remove the scaffold leftovers (`app.controller.ts`, `app.service.ts`, `app.controller.spec.ts`, the Hello World e2e test, the Vite demo assets), stray `console.log`s and dead code.
 4. Tick the plan checkboxes in README.
 
 
@@ -462,6 +462,8 @@ SELECT id, started_at AS "startedAt", resolved_at AS "resolvedAt", cause,
 ### docker-compose.yml (Phase 0 uses only `db`; Phase 5 adds `api` and `web`)
 
 ```yaml
+name: pulseboard
+
 services:
   db:
     image: postgres:16-alpine
@@ -577,6 +579,11 @@ server {
 
 ## Gotchas
 
+- **The API is ESM** (Nest 12 scaffold). Relative imports must end in `.js` (`import { Monitor } from './monitor.entity.js'`), and `__dirname` does not exist (use `import.meta.dirname`). `api/AGENTS.md` has more Nest 12 notes.
+- **Tests run on Vitest**, not Jest: use `vi.fn()` and `vi.spyOn()`. Globals (`describe`, `it`, `expect`) are enabled. `npm test` runs `*.spec.ts`; `npm run test:e2e` runs `test/*.e2e-spec.ts`.
+- **Lint is oxlint** with `typescript/no-explicit-any` set to `error`, and `no-floating-promises` on. Run `npm run lint` in both apps before each commit.
+- **Postgres is on host port 5433**, because another project's Postgres already uses 5432 on this machine. Inside Compose it is still `db:5432`.
+- The Nest CLI scaffold adds `@nestjs/observe` (hosted telemetry) and `nest deploy`. Both were removed on purpose; do not add them back.
 - With TypeORM's Postgres driver, `dataSource.query()` returns `[rows, affectedCount]` for `UPDATE`/`DELETE` (including `RETURNING`), but plain `rows` for `SELECT`.
 - `pg` returns `bigint` and `numeric` as **strings**. Cast them in SQL (`::int`, `::float`). `check_results.id` stays a `string` in TypeScript.
 - TypeORM's default `Date` column type is `timestamp` without a time zone. Always set `type: 'timestamptz'`, including on `@CreateDateColumn` and `@UpdateDateColumn`.
