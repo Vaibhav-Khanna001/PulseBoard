@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from './client.ts'
+import { useSyncExternalStore } from 'react'
+import { api, ApiError } from './client.ts'
 import type {
   CheckResult,
   Incident,
@@ -74,6 +75,28 @@ export function useStatus() {
     queryFn: () => api<StatusPage>('/status'),
     refetchInterval: REFRESH_MS,
   })
+}
+
+/**
+ * False while any query on screen is failing for a reason other than a bad
+ * request (API down, restarting, or the proxy can't reach it). Drives the
+ * "Live" indicator so it never claims live data that isn't arriving.
+ */
+export function useApiReachable(): boolean {
+  const queryClient = useQueryClient()
+  const cache = queryClient.getQueryCache()
+  return useSyncExternalStore(
+    (onChange) => cache.subscribe(onChange),
+    () =>
+      !cache
+        .getAll()
+        .some(
+          (q) =>
+            q.getObserversCount() > 0 &&
+            q.state.status === 'error' &&
+            !(q.state.error instanceof ApiError && q.state.error.isClientError),
+        ),
+  )
 }
 
 function useInvalidateAll() {

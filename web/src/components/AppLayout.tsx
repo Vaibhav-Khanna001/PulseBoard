@@ -1,17 +1,18 @@
 import { Link, NavLink, Outlet } from 'react-router'
-import { REFRESH_MS } from '../api/hooks.ts'
+import { REFRESH_MS, useApiReachable } from '../api/hooks.ts'
 import { Logo } from './Logo.tsx'
 
 const navLink = ({ isActive }: { isActive: boolean }) =>
-  `rounded-md px-3 py-1.5 text-sm font-medium ${isActive ? 'bg-black/5 text-ink' : 'text-ink-muted hover:text-ink'}`
+  `whitespace-nowrap rounded-md px-2 py-1.5 text-sm font-medium sm:px-3 ${isActive ? 'bg-black/5 text-ink' : 'text-ink-muted hover:text-ink'}`
 
 /** Shell for the operator views. The public status page deliberately has none of this. */
 export function AppLayout() {
+  const reachable = useApiReachable()
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-10 border-b border-black/10 bg-surface/90 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4 sm:px-6">
-          <Link to="/" className="flex items-center gap-2 font-semibold tracking-tight">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:gap-6 sm:px-6">
+          <Link to="/" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
             <Logo />
             PulseBoard
           </Link>
@@ -22,13 +23,13 @@ export function AppLayout() {
             <a href="/status" target="_blank" rel="noreferrer" className={navLink({ isActive: false })}>
               Status page ↗
             </a>
-            <a href="/api/docs" target="_blank" rel="noreferrer" className={navLink({ isActive: false })}>
+            <a href="/api/docs" target="_blank" rel="noreferrer" className={`${navLink({ isActive: false })} hidden sm:inline`}>
               API docs ↗
             </a>
           </nav>
-          <p className="ml-auto hidden items-center gap-2 text-xs text-ink-muted sm:flex">
-            <span className="size-1.5 rounded-full bg-up" aria-hidden="true" />
-            Live, refreshes every {REFRESH_MS / 1000}s
+          <p className="ml-auto hidden items-center gap-2 text-xs text-ink-muted sm:flex" role="status">
+            <span className={`size-1.5 rounded-full ${reachable ? 'bg-up' : 'animate-pulse bg-down'}`} aria-hidden="true" />
+            {reachable ? `Live, refreshes every ${REFRESH_MS / 1000}s` : 'Reconnecting to the API…'}
           </p>
         </div>
       </header>
