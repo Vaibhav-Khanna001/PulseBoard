@@ -1,0 +1,11 @@
+# Keep the build context small and free of local state and secrets.
+node_modules
+dist
+.dist-verify
+coverage
+test
+*.tsbuildinfo
+*.log
+.env
+.env.*
+CLAUDE.md
