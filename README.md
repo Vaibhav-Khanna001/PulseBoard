@@ -1,10 +1,32 @@
+<div align="center">
+
 # PulseBoard
 
 **Self-hosted uptime monitoring and public status pages that start with one `docker compose up`.**
 
-PulseBoard checks your websites and APIs on a schedule and records their response times. It detects outages automatically and publishes a status page you can share with your customers.
+<p>
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/NestJS-12-E0234E?logo=nestjs&logoColor=white" alt="NestJS 12" />
+  <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16" />
+  <img src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white" alt="TypeScript strict" />
+  <img src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" alt="Docker Compose" />
+  <img src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white" alt="Vite 8" />
+  <img src="https://img.shields.io/badge/tests-Vitest-6E9F18?logo=vitest&logoColor=white" alt="Tested with Vitest" />
+  <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license" />
+</p>
 
-`React` · `NestJS` · `PostgreSQL` · `Docker`
+<p>
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#engineering-highlights">Engineering highlights</a> ·
+  <a href="#api">API</a> ·
+  <a href="TESTING.md">Testing</a> ·
+  <a href="#implementation-plan">Build log</a>
+</p>
+
+</div>
+
+PulseBoard checks your websites and APIs on a schedule and records their response times. It detects outages automatically and publishes a status page you can share with your customers.
 
 <!-- After Phase 6, replace this comment with: ![PulseBoard dashboard](docs/dashboard.png) -->
 
@@ -82,8 +104,8 @@ The REST API and the scheduler run in the same NestJS process. The scheduler kee
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 19, TypeScript, Vite, TanStack Query, React Router, Recharts, Tailwind CSS |
-| Backend | NestJS, TypeORM, @nestjs/schedule, class-validator, Swagger |
+| Frontend | React 19, TypeScript, Vite 8, TanStack Query, React Router, Recharts, Tailwind CSS |
+| Backend | NestJS 12 (ESM), TypeORM, @nestjs/schedule, class-validator, Swagger, Vitest |
 | Database | PostgreSQL 16 |
 | Infrastructure | Docker, Docker Compose, Nginx |
 
@@ -219,10 +241,10 @@ Built in a 2-hour timebox. Each phase ends with a working, committed state.
 
 ### Phase 0: Scaffold
 *Goal: empty but running apps and a database.*
-- [ ] Git repo, `.gitignore`, `.env.example`, MIT `LICENSE`
-- [ ] NestJS app in `api/` (strict mode, global `/api` prefix)
-- [ ] React + TypeScript app in `web/` with Vite
-- [ ] PostgreSQL 16 in Docker Compose with a health check
+- [x] Git repo, `.gitignore`, `.env.example`, MIT `LICENSE`
+- [x] NestJS app in `api/` (strict mode, global `/api` prefix)
+- [x] React + TypeScript app in `web/` with Vite
+- [x] PostgreSQL 16 in Docker Compose with a health check
 
 ### Phase 1: Schema and monitor CRUD
 *Goal: monitors can be created and managed through a validated REST API.*
