@@ -165,7 +165,7 @@ describe('StatsService (PostgreSQL)', () => {
 
       const month = await stats.monitorStats(m.id, '30d');
       expect(month).toMatchObject({ range: '30d', totalChecks: 100, uptimePct: 98, avgMs: 149 });
-      // Exact p95 is 193 ms; all 98 samples sit in the [100, 200) bucket.
+      // Exact p95 is 193 ms; the samples fill the [100, 150) and [150, 200) buckets.
       expect(month.p95Ms).toBeGreaterThanOrEqual(190);
       expect(month.p95Ms).toBeLessThanOrEqual(200);
       expect(month.series.reduce((n, p) => n + p.checks, 0)).toBe(100);

@@ -3,11 +3,14 @@ import { MONITOR_LIMITS } from '../monitors/monitor.types.js';
 /**
  * Upper bounds (ms) of the latency histogram buckets in check_rollups_hourly.
  * Bucket i counts checks below LATENCY_BUCKETS_MS[i]; the last bucket counts
- * everything from 10 s up to the longest timeout. Changing these needs a
- * migration that rebuilds the histograms.
+ * everything from 10 s up to the longest timeout. From 100 ms up, each upper
+ * bound is at most 1.5x its lower bound, which limits how far an interpolated
+ * percentile can drift from the exact one. Changing these needs a migration
+ * that rebuilds the histograms.
  */
 export const LATENCY_BUCKETS_MS = [
-  25, 50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000,
+  25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 1000, 1250, 1500, 2000, 2500, 3000,
+  4000, 5000, 7500, 10000,
 ] as const;
 
 /** Number of histogram buckets: one per bound plus the overflow bucket. */
