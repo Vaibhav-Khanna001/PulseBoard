@@ -27,6 +27,8 @@ services:
       PORT: 3000
       DB_SYNC: ${DB_SYNC:-true}
       DEMO_MODE: ${DEMO_MODE:-true}
+      # Optional: alert messages link to ${PUBLIC_URL}/monitors/<id> when set.
+      PUBLIC_URL: ${PUBLIC_URL:-}
     # No published port: browsers reach the API through nginx at /api. That
     # keeps the app same-origin and lets `docker compose up --scale api=3` work.
     expose:
