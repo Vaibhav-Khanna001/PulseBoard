@@ -64,7 +64,8 @@ test('status page groups services and links to the incident history', async ({ p
   await page.getByRole('link', { name: 'Incident history' }).click()
   await expect(page).toHaveURL(/\/status\/history$/)
   await expect(page.getByRole('heading', { level: 1, name: 'Incident history' })).toBeVisible()
-  await expect(page.locator('[data-incident]').first()).toBeVisible()
+  // A freshly started stack may have no incidents yet.
+  await expect(page.locator('[data-incident]').first().or(page.getByText('No incidents reported.'))).toBeVisible()
 })
 
 test('unknown pages show a not-found message', async ({ page }) => {
