@@ -1,8 +1,11 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSyncExternalStore } from 'react'
+import { keepPreviousData, useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { setToken, useToken } from './auth.ts'
 import { api, ApiError } from './client.ts'
 import type {
   AlertDelivery,
+  AuthInfo,
+  LoginResult,
   CheckResult,
   Incident,
   Monitor,
@@ -26,6 +29,7 @@ export const queryKeys = {
   checks: (id: string) => ['monitors', id, 'checks'] as const,
   incidents: (id: string) => ['monitors', id, 'incidents'] as const,
   status: ['status'] as const,
+  auth: ['auth'] as const,
 }
 
 export function useMonitors() {
@@ -160,4 +164,45 @@ export function useSendTestAlert(id: string) {
   return useMutation({
     mutationFn: () => api<AlertDelivery>(`/monitors/${id}/alerts/test`, { method: 'POST' }),
   })
+}
+
+export function useAuthInfo() {
+  return useQuery({
+    queryKey: queryKeys.auth,
+    queryFn: () => api<AuthInfo>('/auth'),
+    staleTime: Infinity,
+  })
+}
+
+/** Whether this browser may change monitors: auth is off, or the admin is logged in. */
+export function useCanEdit(): boolean {
+  const info = useAuthInfo()
+  const token = useToken()
+  return info.data !== undefined && (!info.data.required || token !== null)
+}
+
+export function useLogin() {
+  return useMutation({
+    mutationFn: (password: string) =>
+      api<LoginResult>('/auth/login', { method: 'POST', body: JSON.stringify({ password }) }),
+    onSuccess: ({ token }) => setToken(token),
+  })
+}
+
+/**
+ * True while a request has been running for more than 5 s: on free hosting
+ * that sleeps when idle, the first request waits for the server to wake up.
+ */
+export function useSlowRequest(): boolean {
+  const fetching = useIsFetching() > 0
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!fetching) return
+    const timer = setTimeout(() => setSlow(true), 5_000)
+    return () => {
+      clearTimeout(timer)
+      setSlow(false)
+    }
+  }, [fetching])
+  return slow
 }

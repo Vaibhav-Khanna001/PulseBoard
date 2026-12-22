@@ -4,6 +4,7 @@ import { Logo } from '../components/Logo.tsx'
 import { Skeleton } from '../components/QueryState.tsx'
 import { StatusDot } from '../components/StatusBadge.tsx'
 import { UptimeBar } from '../components/UptimeBar.tsx'
+import { WakeUpNotice } from '../components/WakeUpNotice.tsx'
 import { formatPct, timeAgo } from '../lib/format.ts'
 import { STATUS_LABEL } from '../lib/status.ts'
 import { useNow } from '../lib/useNow.ts'
@@ -38,6 +39,7 @@ export function StatusPage() {
         </header>
 
         <main className="mt-8 space-y-6">
+          {!status.data && <WakeUpNotice />}
           {status.isPending ? (
             <div aria-busy="true" aria-label="Loading status" className="space-y-6">
               <Skeleton className="h-[76px] rounded-xl" />

@@ -1,6 +1,8 @@
 import { Link, NavLink, Outlet } from 'react-router'
 import { REFRESH_MS, useApiReachable } from '../api/hooks.ts'
+import { AdminMenu } from './AdminMenu.tsx'
 import { Logo } from './Logo.tsx'
+import { WakeUpNotice } from './WakeUpNotice.tsx'
 
 const navLink = ({ isActive }: { isActive: boolean }) =>
   `whitespace-nowrap rounded-md px-2 py-1.5 text-sm font-medium sm:px-3 ${isActive ? 'bg-black/5 text-ink' : 'text-ink-muted hover:text-ink'}`
@@ -27,13 +29,17 @@ export function AppLayout() {
               API docs ↗
             </a>
           </nav>
-          <p className="ml-auto hidden items-center gap-2 text-xs text-ink-muted sm:flex" role="status">
-            <span className={`size-1.5 rounded-full ${reachable ? 'bg-up' : 'animate-pulse bg-down'}`} aria-hidden="true" />
-            {reachable ? `Live, refreshes every ${REFRESH_MS / 1000}s` : 'Reconnecting to the API…'}
-          </p>
+          <div className="ml-auto flex items-center gap-4">
+            <p className="hidden items-center gap-2 text-xs text-ink-muted sm:flex" role="status">
+              <span className={`size-1.5 rounded-full ${reachable ? 'bg-up' : 'animate-pulse bg-down'}`} aria-hidden="true" />
+              {reachable ? `Live, refreshes every ${REFRESH_MS / 1000}s` : 'Reconnecting to the API…'}
+            </p>
+            <AdminMenu />
+          </div>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
+        <WakeUpNotice />
         <Outlet />
       </main>
     </div>

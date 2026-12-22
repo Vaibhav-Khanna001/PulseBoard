@@ -1,3 +1,5 @@
+import { getToken, setToken } from './auth.ts'
+
 /** An API failure with the server's validation messages kept as a list. */
 export class ApiError extends Error {
   readonly status: number
@@ -24,6 +26,8 @@ const UNREACHABLE = "Can't reach the PulseBoard API. It may be down or restartin
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   if (init.body !== undefined) headers.set('content-type', 'application/json')
+  const token = getToken()
+  if (token) headers.set('authorization', `Bearer ${token}`)
 
   let res: Response
   try {
@@ -32,6 +36,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(0, [UNREACHABLE])
   }
 
+  // A rejected token (expired, or the password changed) logs the admin out.
+  if (res.status === 401 && token) setToken(null)
   if (!res.ok) throw new ApiError(res.status, await readErrorMessages(res))
   if (res.status === 204) return undefined as T
   return (await res.json()) as T

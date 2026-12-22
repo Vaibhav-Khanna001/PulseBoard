@@ -3,7 +3,7 @@ import { ApiError } from '../api/client.ts'
 import { useCreateMonitor, useUpdateMonitor } from '../api/hooks.ts'
 import { MONITOR_METHODS, type Monitor, type MonitorInput, type MonitorMethod } from '../api/types.ts'
 import { alertChannelLabel } from '../lib/format.ts'
-import { primaryButton, secondaryButton } from '../lib/styles.ts'
+import { inputClass, primaryButton, secondaryButton } from '../lib/styles.ts'
 
 interface FormValues {
   name: string
@@ -283,9 +283,6 @@ function WebhookField({
     </div>
   )
 }
-
-const inputClass =
-  'mt-1 block w-full rounded-lg border border-black/15 bg-surface px-3 py-2 text-sm placeholder:text-ink-muted/60 focus:border-ink focus:outline-none'
 
 function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId()

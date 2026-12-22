@@ -114,3 +114,13 @@ export interface AlertDelivery {
 }
 
 export type MonitorUpdate = Partial<MonitorInput> & { isActive?: boolean }
+
+export interface AuthInfo {
+  /** False when the server has no ADMIN_PASSWORD: anyone can make changes. */
+  required: boolean
+}
+
+export interface LoginResult {
+  token: string
+  expiresAt: string
+}

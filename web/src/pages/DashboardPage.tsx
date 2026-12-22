@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { useMonitors } from '../api/hooks.ts'
+import { useCanEdit, useMonitors } from '../api/hooks.ts'
 import type { MonitorListItem, MonitorStatus } from '../api/types.ts'
 import { MonitorCard } from '../components/MonitorCard.tsx'
 import { MonitorForm } from '../components/MonitorForm.tsx'
@@ -13,7 +13,8 @@ export function DashboardPage() {
   const monitors = useMonitors()
   const now = useNow()
   const [adding, setAdding] = useState(false)
-  const addButton = (
+  const canEdit = useCanEdit()
+  const addButton = canEdit && (
     <button type="button" onClick={() => setAdding(true)} className={primaryButton}>
       Add monitor
     </button>
@@ -22,7 +23,7 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       <PageHeader count={monitors.data?.length} unavailable={monitors.isError && !monitors.data} action={addButton} />
-      {adding && <MonitorForm onClose={() => setAdding(false)} />}
+      {adding && canEdit && <MonitorForm onClose={() => setAdding(false)} />}
 
       {monitors.isPending ? (
         <LoadingDashboard />
@@ -31,7 +32,7 @@ export function DashboardPage() {
       ) : monitors.data.length === 0 ? (
         <EmptyState title="No monitors yet">
           <p>Add an HTTP endpoint and PulseBoard will start checking it right away.</p>
-          <div className="mt-4">{addButton}</div>
+          {addButton && <div className="mt-4">{addButton}</div>}
         </EmptyState>
       ) : (
         <>

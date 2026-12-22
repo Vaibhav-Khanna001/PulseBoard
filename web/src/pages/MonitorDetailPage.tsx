@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError, errorMessage } from '../api/client.ts'
 import {
+  useCanEdit,
   useCheckNow,
   useChecks,
   useDeleteMonitor,
@@ -92,6 +93,7 @@ function Header({ monitor, now }: { monitor: Monitor; now: number }) {
   const update = useUpdateMonitor(monitor.id)
   const remove = useDeleteMonitor()
   const testAlert = useSendTestAlert(monitor.id)
+  const canEdit = useCanEdit()
   const lastCheck = checkNow.data
   const delivery = testAlert.data
 
@@ -127,35 +129,37 @@ function Header({ monitor, now }: { monitor: Monitor; now: number }) {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={primaryButton} disabled={checkNow.isPending} onClick={() => checkNow.mutate()}>
-            {checkNow.isPending ? 'Checking…' : 'Check now'}
-          </button>
-          <button
-            type="button"
-            className={secondaryButton}
-            disabled={update.isPending}
-            onClick={() => update.mutate({ isActive: !monitor.isActive })}
-          >
-            {monitor.isActive ? 'Pause' : 'Resume'}
-          </button>
-          {monitor.alertChannel && (
+        {canEdit && (
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={primaryButton} disabled={checkNow.isPending} onClick={() => checkNow.mutate()}>
+              {checkNow.isPending ? 'Checking…' : 'Check now'}
+            </button>
             <button
               type="button"
               className={secondaryButton}
-              disabled={testAlert.isPending}
-              onClick={() => testAlert.mutate()}
+              disabled={update.isPending}
+              onClick={() => update.mutate({ isActive: !monitor.isActive })}
             >
-              {testAlert.isPending ? 'Sending…' : 'Send test alert'}
+              {monitor.isActive ? 'Pause' : 'Resume'}
             </button>
-          )}
-          <button type="button" className={secondaryButton} onClick={() => setEditing(true)}>
-            Edit
-          </button>
-          <button type="button" className={dangerButton} disabled={remove.isPending} onClick={onDelete}>
-            Delete
-          </button>
-        </div>
+            {monitor.alertChannel && (
+              <button
+                type="button"
+                className={secondaryButton}
+                disabled={testAlert.isPending}
+                onClick={() => testAlert.mutate()}
+              >
+                {testAlert.isPending ? 'Sending…' : 'Send test alert'}
+              </button>
+            )}
+            <button type="button" className={secondaryButton} onClick={() => setEditing(true)}>
+              Edit
+            </button>
+            <button type="button" className={dangerButton} disabled={remove.isPending} onClick={onDelete}>
+              Delete
+            </button>
+          </div>
+        )}
       </div>
 
       {lastCheck && !checkNow.isPending && (
@@ -189,7 +193,7 @@ function Header({ monitor, now }: { monitor: Monitor; now: number }) {
         </p>
       )}
 
-      {editing && <MonitorForm monitor={monitor} onClose={() => setEditing(false)} />}
+      {editing && canEdit && <MonitorForm monitor={monitor} onClose={() => setEditing(false)} />}
     </section>
   )
 }
