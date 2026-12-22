@@ -160,15 +160,19 @@ describe('StatsService (PostgreSQL)', () => {
 
     it('gives exact counts, uptime and average, and p95 from the histograms', async () => {
       const m = await createMonitor('rollup-range');
-      // 10 days ago: 98 up at 100..197 ms and 2 down; 40 days ago: one more up check.
+      // From noon UTC 10 days ago, so the 100 minutes never straddle a daily bucket:
+      // 98 up at 100..197 ms and 2 down; 40 days ago: one more up check.
+      const now = new Date();
+      const noon = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 10, 12);
+      const start = (now.getTime() - noon) / 60_000;
       await insertChecks(m.id, [
         ...Array.from({ length: 98 }, (_, i) => ({
-          minutesAgo: 10 * DAY - i,
+          minutesAgo: start - i,
           isUp: true,
           ms: 100 + i,
         })),
-        { minutesAgo: 10 * DAY - 98, isUp: false },
-        { minutesAgo: 10 * DAY - 99, isUp: false },
+        { minutesAgo: start - 98, isUp: false },
+        { minutesAgo: start - 99, isUp: false },
         { minutesAgo: 40 * DAY, isUp: true, ms: 30 },
       ]);
       await dataSource.query('DELETE FROM check_rollups_hourly'); // roll-ups resume from the newest hour
