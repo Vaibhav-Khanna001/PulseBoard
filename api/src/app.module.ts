@@ -2,8 +2,6 @@ import { Module } from '@nestjs/common';
 import { ConditionalModule, ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { AppController } from './app.controller.js';
-import { AppService } from './app.service.js';
 import { ChecksModule } from './checks/checks.module.js';
 import { typeOrmOptions } from './database.config.js';
 import { DemoModule } from './demo/demo.module.js';
@@ -30,7 +28,5 @@ import { StatsModule } from './stats/stats.module.js';
     // Simulated services and seed data, only when DEMO_MODE=true.
     ConditionalModule.registerWhen(DemoModule, (env) => env.DEMO_MODE === 'true'),
   ],
-  controllers: [AppController],
-  providers: [AppService],
 })
 export class AppModule {}
