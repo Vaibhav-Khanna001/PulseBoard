@@ -1,6 +1,6 @@
 // Mirrors the API contract (see /api/docs). Dates arrive as ISO strings.
 
-export const MONITOR_STATUSES = ['PENDING', 'UP', 'DEGRADED', 'DOWN', 'PAUSED'] as const
+export const MONITOR_STATUSES = ['PENDING', 'UP', 'DEGRADED', 'DOWN', 'PAUSED', 'MAINTENANCE'] as const
 export type MonitorStatus = (typeof MONITOR_STATUSES)[number]
 
 export const MONITOR_TYPES = ['HTTP', 'KEYWORD', 'JSON', 'TCP', 'DNS', 'TLS', 'HEARTBEAT'] as const
@@ -17,7 +17,12 @@ export const STATS_RANGES = ['1h', '24h', '7d', '30d', '90d'] as const
 export const ROLLUP_RANGES: readonly StatsRange[] = ['30d', '90d']
 export type StatsRange = (typeof STATS_RANGES)[number]
 
-export type OverallStatus = 'OPERATIONAL' | 'DEGRADED_PERFORMANCE' | 'PARTIAL_OUTAGE' | 'MAJOR_OUTAGE'
+export type OverallStatus =
+  | 'OPERATIONAL'
+  | 'DEGRADED_PERFORMANCE'
+  | 'UNDER_MAINTENANCE'
+  | 'PARTIAL_OUTAGE'
+  | 'MAJOR_OUTAGE'
 
 export type SloAlertLevel = 'NONE' | 'TICKET' | 'PAGE'
 export const BURN_WINDOWS = ['5m', '30m', '1h', '6h'] as const
@@ -117,17 +122,75 @@ export interface MonitorStats {
   series: SeriesPoint[]
 }
 
+export const INCIDENT_UPDATE_STATUSES = ['INVESTIGATING', 'IDENTIFIED', 'MONITORING', 'RESOLVED'] as const
+export type IncidentUpdateStatus = (typeof INCIDENT_UPDATE_STATUSES)[number]
+
+/** A message the team posted on an incident. */
+export interface IncidentUpdate {
+  id: string
+  incidentId: string
+  status: IncidentUpdateStatus
+  message: string
+  createdAt: string
+}
+
 export interface Incident {
   id: string
   startedAt: string
   resolvedAt: string | null
   cause: string
   durationSeconds: number
+  /** Oldest first. */
+  updates: IncidentUpdate[]
+}
+
+/** GET /status/incidents: what the public sees of an incident (no cause). */
+export interface PublicIncident {
+  id: string
+  monitorName: string
+  groupName: string | null
+  startedAt: string
+  resolvedAt: string | null
+  durationSeconds: number
+  updates: IncidentUpdate[]
+}
+
+export interface IncidentHistory {
+  incidents: PublicIncident[]
+  /** Pass as `before` for the next page; null on the last page. */
+  nextBefore: string | null
+}
+
+/** GET /maintenance */
+export interface MaintenanceWindow {
+  id: string
+  title: string
+  startsAt: string
+  endsAt: string
+  monitors: { id: string; name: string }[]
+  createdAt: string
+}
+
+export interface MaintenanceInput {
+  title: string
+  startsAt: string
+  endsAt: string
+  monitorIds: string[]
+}
+
+/** A maintenance window on the status page: public services only. */
+export interface StatusMaintenance {
+  id: string
+  title: string
+  startsAt: string
+  endsAt: string
+  services: string[]
 }
 
 export interface StatusPageMonitor {
   id: string
   name: string
+  groupName: string | null
   status: MonitorStatus
   uptime24h: number | null
   recent: boolean[]
@@ -145,7 +208,10 @@ export interface DailyUptime {
 export interface StatusPage {
   overall: OverallStatus
   updatedAt: string
+  /** By group, then name; ungrouped last. */
   monitors: StatusPageMonitor[]
+  /** In progress or scheduled, soonest first. */
+  maintenance: StatusMaintenance[]
 }
 
 export interface MonitorInput {

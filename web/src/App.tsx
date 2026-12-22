@@ -4,6 +4,7 @@ import { AppLayout } from './components/AppLayout.tsx'
 import { Skeleton } from './components/QueryState.tsx'
 import { DashboardPage } from './pages/DashboardPage.tsx'
 import { NotFoundPage } from './pages/NotFoundPage.tsx'
+import { StatusHistoryPage } from './pages/StatusHistoryPage.tsx'
 import { StatusPage } from './pages/StatusPage.tsx'
 
 // The detail page is the only one that draws charts. Loading it on demand
@@ -29,6 +30,7 @@ export default function App() {
       </Route>
       {/* The public status page stands alone, with no operator navigation, so it can be shared as-is. */}
       <Route path="status" element={<StatusPage />} />
+      <Route path="status/history" element={<StatusHistoryPage />} />
     </Routes>
   )
 }

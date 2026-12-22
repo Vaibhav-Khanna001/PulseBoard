@@ -1,4 +1,11 @@
-import { keepPreviousData, useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useIsFetching,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { setToken, useToken } from './auth.ts'
 import { api, ApiError } from './client.ts'
@@ -9,6 +16,11 @@ import type {
   CheckResult,
   HeartbeatInfo,
   Incident,
+  IncidentHistory,
+  IncidentUpdate,
+  IncidentUpdateStatus,
+  MaintenanceInput,
+  MaintenanceWindow,
   Monitor,
   MonitorInput,
   MonitorListItem,
@@ -32,6 +44,8 @@ export const queryKeys = {
   incidents: (id: string) => ['monitors', id, 'incidents'] as const,
   slo: (id: string) => ['monitors', id, 'slo'] as const,
   status: ['status'] as const,
+  history: ['status', 'incidents'] as const,
+  maintenance: ['maintenance'] as const,
   auth: ['auth'] as const,
 }
 
@@ -86,6 +100,63 @@ export function useIncidents(id: string) {
   })
 }
 
+/** The public incident history, a page at a time (newest first). */
+export function useIncidentHistory(pageSize = 25) {
+  return useInfiniteQuery({
+    queryKey: [...queryKeys.history, pageSize],
+    queryFn: ({ pageParam }) =>
+      api<IncidentHistory>(
+        `/status/incidents?limit=${pageSize}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ''}`,
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextBefore,
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+export function usePostIncidentUpdate() {
+  const invalidateAll = useInvalidateAll()
+  return useMutation({
+    mutationFn: ({ incidentId, ...body }: { incidentId: string; status: IncidentUpdateStatus; message: string }) =>
+      api<IncidentUpdate>(`/incidents/${incidentId}/updates`, { method: 'POST', body: JSON.stringify(body) }),
+    onSuccess: invalidateAll,
+  })
+}
+
+export function useDeleteIncidentUpdate() {
+  const invalidateAll = useInvalidateAll()
+  return useMutation({
+    mutationFn: ({ incidentId, updateId }: { incidentId: string; updateId: string }) =>
+      api<void>(`/incidents/${incidentId}/updates/${updateId}`, { method: 'DELETE' }),
+    onSuccess: invalidateAll,
+  })
+}
+
+export function useMaintenance() {
+  return useQuery({
+    queryKey: queryKeys.maintenance,
+    queryFn: () => api<MaintenanceWindow[]>('/maintenance'),
+    refetchInterval: REFRESH_MS,
+  })
+}
+
+export function useCreateMaintenance() {
+  const invalidateAll = useInvalidateAll()
+  return useMutation({
+    mutationFn: (input: MaintenanceInput) =>
+      api<MaintenanceWindow>('/maintenance', { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: invalidateAll,
+  })
+}
+
+export function useDeleteMaintenance() {
+  const invalidateAll = useInvalidateAll()
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/maintenance/${id}`, { method: 'DELETE' }),
+    onSuccess: invalidateAll,
+  })
+}
+
 export function useStatus() {
   return useQuery({
     queryKey: queryKeys.status,
@@ -122,6 +193,7 @@ function useInvalidateAll() {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.monitors }),
       queryClient.invalidateQueries({ queryKey: queryKeys.status }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.maintenance }),
     ])
 }
 
