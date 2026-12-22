@@ -1,0 +1,178 @@
+// HTTP end-to-end tests: the whole app (AppModule + configureApp, exactly as
+// main.ts boots it) against the real PostgreSQL test database, called over HTTP.
+// A local server stands in for a monitored endpoint, so checks are deterministic.
+import { createServer } from 'node:http';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { DataSource, Like } from 'typeorm';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/app.setup.js';
+import { Monitor } from '../src/monitors/monitor.entity.js';
+
+const PREFIX = 'api-e2e-';
+const MISSING_ID = '00000000-0000-4000-8000-000000000000';
+
+interface MonitorBody {
+  id: string;
+  name: string;
+  status: string;
+  isActive: boolean;
+  method: string;
+  intervalSeconds: number;
+  consecutiveFailures: number;
+}
+
+describe('REST API (HTTP end to end)', () => {
+  let app: INestApplication<App>;
+  let http: App;
+  let target: Server;
+  let targetUrl: string;
+
+  beforeAll(async () => {
+    target = createServer((_req, res) => res.writeHead(200).end('ok'));
+    await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
+    targetUrl = `http://127.0.0.1:${(target.address() as AddressInfo).port}/`;
+
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app);
+    await app.init();
+    http = app.getHttpServer();
+  });
+
+  afterAll(async () => {
+    await app.get(DataSource).getRepository(Monitor).delete({ name: Like(`${PREFIX}%`) });
+    await app.close();
+    target.closeAllConnections();
+    target.close();
+  });
+
+  const createMonitor = async (body: Record<string, unknown> = {}): Promise<MonitorBody> => {
+    const res = await request(http)
+      .post('/api/monitors')
+      .send({ name: `${PREFIX}${Date.now()}`, url: targetUrl, ...body })
+      .expect(201);
+    return res.body as MonitorBody;
+  };
+
+  it('reports health, including the database', async () => {
+    const res = await request(http).get('/api/health').expect(200);
+    expect(res.body).toEqual({ status: 'ok', db: 'up' });
+  });
+
+  it('serves routes only under /api', async () => {
+    await request(http).get('/').expect(404);
+    await request(http).get('/monitors').expect(404);
+  });
+
+  it('creates a monitor with sensible defaults', async () => {
+    const m = await createMonitor();
+    expect(m).toMatchObject({
+      status: 'PENDING',
+      isActive: true,
+      method: 'GET',
+      intervalSeconds: 60,
+      consecutiveFailures: 0,
+    });
+    await request(http).get(`/api/monitors/${m.id}`).expect(200);
+  });
+
+  it.each([
+    ['an invalid URL', { url: 'not a url' }, 'url must be a URL address'],
+    ['a non-HTTP URL', { url: 'ftp://example.com' }, 'url must be a URL address'],
+    ['an interval below 10 s', { intervalSeconds: 5 }, 'intervalSeconds must not be less than 10'],
+    ['a string interval', { intervalSeconds: '30' }, 'intervalSeconds must be an integer number'],
+    ['an unknown field', { foo: 1 }, 'property foo should not exist'],
+  ])('rejects %s with a readable 400', async (_label, override, message) => {
+    const res = await request(http)
+      .post('/api/monitors')
+      .send({ name: `${PREFIX}invalid`, url: targetUrl, ...override })
+      .expect(400);
+    expect(res.body.message).toContain(message);
+  });
+
+  it('returns 400 for a malformed id and 404 for an unknown one', async () => {
+    await request(http).get('/api/monitors/abc').expect(400);
+    const res = await request(http).get(`/api/monitors/${MISSING_ID}`).expect(404);
+    expect(res.body.message).toBe('Monitor not found');
+  });
+
+  it('pauses and resumes a monitor', async () => {
+    const m = await createMonitor();
+    const paused = await request(http)
+      .patch(`/api/monitors/${m.id}`)
+      .send({ isActive: false })
+      .expect(200);
+    expect(paused.body).toMatchObject({ isActive: false, status: 'PAUSED' });
+
+    const resumed = await request(http)
+      .patch(`/api/monitors/${m.id}`)
+      .send({ isActive: true })
+      .expect(200);
+    expect(resumed.body).toMatchObject({ isActive: true, status: 'PENDING', consecutiveFailures: 0 });
+  });
+
+  it('runs a check on demand and feeds the list, stats and checks', async () => {
+    const m = await createMonitor();
+    const check = await request(http).post(`/api/monitors/${m.id}/check`).expect(201);
+    expect(check.body).toMatchObject({ monitorId: m.id, isUp: true, statusCode: 200, error: null });
+
+    const monitor = await request(http).get(`/api/monitors/${m.id}`).expect(200);
+    expect(monitor.body.status).toBe('UP');
+
+    const list = await request(http).get('/api/monitors').expect(200);
+    const item = (list.body as { id: string; uptime24h: number; recent: boolean[] }[]).find(
+      (x) => x.id === m.id,
+    );
+    expect(item).toMatchObject({ uptime24h: 100, recent: [true] });
+
+    const stats = await request(http).get(`/api/monitors/${m.id}/stats`).expect(200);
+    expect(stats.body).toMatchObject({ range: '24h', totalChecks: 1, uptimePct: 100 });
+
+    const checks = await request(http).get(`/api/monitors/${m.id}/checks?limit=5`).expect(200);
+    expect(checks.body).toHaveLength(1);
+  });
+
+  it('validates query parameters', async () => {
+    const m = await createMonitor();
+    await request(http).get(`/api/monitors/${m.id}/stats?range=2d`).expect(400);
+    await request(http).get(`/api/monitors/${m.id}/checks?limit=500`).expect(400);
+    await request(http).get(`/api/monitors/${MISSING_ID}/stats`).expect(404);
+  });
+
+  it('shows only public monitors on the status page, never their URLs', async () => {
+    const pub = await createMonitor({ name: `${PREFIX}public` });
+    const hidden = await createMonitor({ name: `${PREFIX}private`, isPublic: false });
+
+    const res = await request(http).get('/api/status').expect(200);
+    const ids = (res.body.monitors as { id: string }[]).map((x) => x.id);
+    expect(ids).toContain(pub.id);
+    expect(ids).not.toContain(hidden.id);
+    expect(JSON.stringify(res.body)).not.toContain(targetUrl);
+    expect(['OPERATIONAL', 'PARTIAL_OUTAGE', 'MAJOR_OUTAGE']).toContain(res.body.overall);
+  });
+
+  it('deletes a monitor with its history', async () => {
+    const m = await createMonitor();
+    await request(http).post(`/api/monitors/${m.id}/check`).expect(201);
+    await request(http).delete(`/api/monitors/${m.id}`).expect(204);
+    await request(http).get(`/api/monitors/${m.id}`).expect(404);
+    const [{ count }] = (await app
+      .get(DataSource)
+      .query('SELECT count(*)::int AS count FROM check_results WHERE monitor_id = $1', [m.id])) as {
+      count: number;
+    }[];
+    expect(count).toBe(0);
+  });
+
+  it('publishes the OpenAPI document', async () => {
+    const res = await request(http).get('/api/docs-json').expect(200);
+    expect(Object.keys(res.body.paths)).toEqual(
+      expect.arrayContaining(['/api/monitors', '/api/monitors/{id}/stats', '/api/status']),
+    );
+  });
+});
