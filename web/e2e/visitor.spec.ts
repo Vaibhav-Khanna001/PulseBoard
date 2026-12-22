@@ -1,0 +1,32 @@
+import { expect, test } from '@playwright/test'
+
+// What anyone sees without logging in. Runs on desktop and phone sizes.
+
+test('dashboard lists the demo monitors, read-only', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Monitors' })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Payments API \(demo\)/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Admin login' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add monitor' })).toHaveCount(0)
+})
+
+test('detail page shows stats and the latency chart', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('link', { name: /Payments API \(demo\)/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Payments API (demo)' })).toBeVisible()
+  await expect(page.getByText('P95 response')).toBeVisible()
+  await expect(page.locator('.recharts-surface').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(0)
+})
+
+test('public status page shows a banner and hides private monitors', async ({ page }) => {
+  await page.goto('/status')
+  await expect(page.getByText(/All systems operational|Partial outage|Major outage/)).toBeVisible()
+  await expect(page.getByText('Payments API (demo)')).toBeVisible()
+  await expect(page.getByText('Legacy reports (demo)')).toHaveCount(0)
+})
+
+test('unknown pages show a not-found message', async ({ page }) => {
+  await page.goto('/no-such-page')
+  await expect(page.getByText('Page not found')).toBeVisible()
+})

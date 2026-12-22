@@ -208,7 +208,7 @@ Indexes:
 
 ## Testing
 
-152 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks.
+167 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
 
 | Suite | Tests | What it proves |
 |---|---|---|
@@ -218,13 +218,16 @@ Indexes:
 | Stats SQL | 12 | Exact uptime, average and p95 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. |
 | Admin auth | 5 | With a password set, reads stay public, changes without a valid token get 401, and a token from login allows create, update and delete. |
 | Retention | 1 | Check results older than 30 days are deleted and newer ones kept. |
-| HTTP end to end | 17 | The whole app over HTTP: health, validation messages, 400 and 404 handling, pause and resume, "check now", webhook URLs never returned, test alerts, the status page never leaking URLs, cascade delete and the OpenAPI document. |
+| HTTP end to end | 19 | The whole app over HTTP: health, request IDs, validation messages, 400 and 404 handling, pause and resume, "check now", webhook URLs never returned, test alerts, the status page never leaking URLs, cascade delete, Prometheus metrics without names or URLs, and the OpenAPI document. |
+| Rate limits and headers | 3 | A client over the limit gets 429 while other clients are unaffected, the health check is never limited, and security headers are sent. |
+| Browser (Playwright) | 10 | In Chromium at desktop and phone sizes, against the Docker stack: the read-only dashboard, detail page and chart, the status page's privacy, a wrong password, and an admin creating, opening and deleting a monitor. |
 
 ```bash
 docker compose up -d db                   # PostgreSQL on localhost:5433
 cd api && npm test                        # unit tests
 cd api && npm run test:e2e                # integration tests, in a separate pulseboard_test database
 cd api && npm run lint && cd ../web && npm run lint
+docker compose up -d --build && cd web && npx playwright install chromium && E2E_ADMIN_PASSWORD=<yours> npm run test:e2e
 ```
 
 ## API

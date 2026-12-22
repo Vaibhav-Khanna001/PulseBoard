@@ -24,3 +24,7 @@ TESTING.md
 # Machine-specific Docker settings, such as a corporate CA certificate
 docker-compose.override.yml
 certs/
+
+# Playwright output
+web/playwright-report/
+web/test-results/
