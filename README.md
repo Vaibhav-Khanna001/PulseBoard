@@ -145,9 +145,12 @@ With three replicas, every shortest gap is at least the monitor's interval, so n
 | **Small public bundle** | The detail page, the only one with charts, is lazy-loaded. The dashboard and public status page download 100 kB of gzipped JavaScript instead of 218 kB. |
 | **Writes locked by default** | With `ADMIN_PASSWORD` set, a global guard requires a token on every request that changes data, including routes added later; reads stay public. Tokens are HMAC-signed with Node's `crypto` (no auth library), compared in constant time, and expire after 12 hours. Ten failed logins lock login for 15 minutes. |
 | **SSRF guard** | The server fetches URLs that users supply, so with `BLOCK_PRIVATE_URLS=true` it resolves each host and refuses private, loopback and link-local addresses, including the cloud metadata endpoint. Redirects are followed one hop at a time so a public URL cannot redirect into the private network. |
+| **Versioned migrations, applied once** | The schema comes only from TypeORM migrations in `api/src/migrations`. They run at start-up under a PostgreSQL advisory lock, so replicas that boot together apply each migration exactly once. The baseline adopts databases created by earlier schema sync, so upgrading keeps existing data. |
+| **Observability built in** | Production logs are one JSON object per line, with authorization headers and passwords redacted. Every response carries an `X-Request-Id` (kept from a load balancer when it sends one), and each request logs its ID, route, status and duration. `/api/metrics` serves Prometheus metrics: checks by result, check duration, alert deliveries, API latency by route, monitors by status and scheduler backlog. No metric label holds a monitor name or URL. |
+| **Hardened HTTP surface** | helmet's security headers on the API, a strict Content-Security-Policy on the web app (nginx and Render), and per-IP rate limits (`RATE_LIMIT_PER_MINUTE`, 429 beyond it). |
 | **Safe public surface** | `/status` returns only the monitors marked public, and never their URLs. |
 | **Typed end to end** | TypeScript `strict` in both apps, with no `any`. The OpenAPI document is generated from the DTOs, and whole numbers are typed as integers. |
-| **CI on every push** | GitHub Actions runs lint, type checks, builds and all 152 tests (the integration tests against a PostgreSQL 16 service container), then builds both Docker images, starts the whole stack and smoke-tests it through nginx. |
+| **CI on every push** | GitHub Actions runs lint, type checks, builds and the unit and integration tests (against a PostgreSQL 16 service container), then builds both Docker images, starts the whole stack, smoke-tests it through nginx and runs the Playwright browser tests against it. |
 
 ## Tech stack
 
@@ -237,6 +240,7 @@ All routes are under `/api`. Full interactive docs are at `/api/docs`, and the O
 | Method | Endpoint | Description |
 |---|---|---|
 | GET | `/health` | Liveness and database check |
+| GET | `/metrics` | Prometheus metrics (text format) |
 | GET | `/auth` | Whether changes need the admin password |
 | POST | `/auth/login` | Exchange the admin password for a token valid for 12 hours |
 | GET | `/monitors` | All monitors with 24h uptime and their last 30 checks |
@@ -330,7 +334,7 @@ The Blueprint turns on what a public instance needs: the admin password, `BLOCK_
 
 ```
 PulseBoard/
-├── .github/workflows/      CI: lint, tests, Docker build and smoke test
+├── .github/workflows/      CI: lint, tests, Docker build, smoke and browser tests
 ├── docker-compose.yml      db, api and web, with health checks
 ├── render.yaml             free deployment on Render (with Neon for PostgreSQL)
 ├── docs/                   screenshots
@@ -338,6 +342,9 @@ PulseBoard/
 │   ├── Dockerfile          multi-stage, runs as a non-root user
 │   ├── src/
 │   │   ├── main.ts         bootstrap; app.setup.ts holds the shared HTTP setup
+│   │   ├── migrations/     versioned schema changes, run at start-up
+│   │   ├── common/         request IDs and access logs
+│   │   ├── metrics/        Prometheus registry and /api/metrics
 │   │   ├── auth/           admin password, signed tokens, guard on every change
 │   │   ├── monitors/       entity, DTOs, CRUD, job claiming
 │   │   ├── checks/         checker, scheduler, incident state machine, SSRF guard, retention
@@ -349,7 +356,8 @@ PulseBoard/
 │   └── test/               integration and HTTP end-to-end tests (PostgreSQL)
 └── web/                    React SPA
     ├── Dockerfile          builds the app, serves it with nginx
-    ├── nginx.conf          SPA fallback, asset caching, /api reverse proxy
+    ├── nginx.conf          SPA fallback, asset caching, security headers, /api proxy
+    ├── e2e/                Playwright browser tests
     └── src/
         ├── api/            typed client and TanStack Query hooks
         ├── components/     StatusBadge, UptimeBar, LatencyChart, ...
@@ -368,7 +376,6 @@ These choices were deliberate, to keep the first version small:
 - **Scheduler in the API process.** This is fine at this scale, and replicas already share the work safely. Claiming happens in SQL, so moving it to a separate worker is a deployment change, not a rewrite.
 
 **Roadmap:**
-- Migrations
 - Durable alert delivery (outbox)
 - Live updates over SSE
 - Per-user accounts and roles
