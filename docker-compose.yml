@@ -29,6 +29,9 @@ services:
       DEMO_MODE: ${DEMO_MODE:-true}
       # Optional: alert messages link to ${PUBLIC_URL}/monitors/<id> when set.
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Public deployments: an admin password for changes, and the SSRF guard.
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      BLOCK_PRIVATE_URLS: ${BLOCK_PRIVATE_URLS:-false}
     # No published port: browsers reach the API through nginx at /api. That
     # keeps the app same-origin and lets `docker compose up --scale api=3` work.
     expose:
