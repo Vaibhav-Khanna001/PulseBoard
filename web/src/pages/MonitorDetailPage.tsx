@@ -1,20 +1,31 @@
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError, errorMessage } from '../api/client.ts'
 import {
   useCanEdit,
   useCheckNow,
+  useDeleteIncidentUpdate,
   useChecks,
   useDeleteMonitor,
   useHeartbeat,
   useIncidents,
   useMonitor,
+  usePostIncidentUpdate,
   useSendTestAlert,
   useSlo,
   useStats,
   useUpdateMonitor,
 } from '../api/hooks.ts'
-import { ROLLUP_RANGES, STATS_RANGES, type Monitor, type SloAlertLevel, type StatsRange } from '../api/types.ts'
+import {
+  INCIDENT_UPDATE_STATUSES,
+  ROLLUP_RANGES,
+  STATS_RANGES,
+  type IncidentUpdateStatus,
+  type Monitor,
+  type SloAlertLevel,
+  type StatsRange,
+} from '../api/types.ts'
+import { IncidentTimeline } from '../components/IncidentTimeline.tsx'
 import { LatencyChart } from '../components/LatencyChart.tsx'
 import { MonitorForm } from '../components/MonitorForm.tsx'
 import { EmptyState, ErrorPanel, Skeleton } from '../components/QueryState.tsx'
@@ -31,7 +42,8 @@ import {
   formatTime,
   timeAgo,
 } from '../lib/format.ts'
-import { dangerButton, primaryButton, secondaryButton } from '../lib/styles.ts'
+import { UPDATE_LABEL } from '../lib/status.ts'
+import { dangerButton, inputClass, primaryButton, secondaryButton } from '../lib/styles.ts'
 import { useNow } from '../lib/useNow.ts'
 import { NotFoundPage } from './NotFoundPage.tsx'
 
@@ -401,14 +413,75 @@ function SloSection({ id }: { id: string }) {
   )
 }
 
+/** Admin: post a message on an incident's timeline. It does not change the incident itself. */
+function IncidentUpdateForm({ incidentId, resolved }: { incidentId: string; resolved: boolean }) {
+  const post = usePostIncidentUpdate()
+  const [status, setStatus] = useState<IncidentUpdateStatus>(resolved ? 'RESOLVED' : 'INVESTIGATING')
+  const [message, setMessage] = useState('')
+  return (
+    <details className="text-sm">
+      <summary className="cursor-pointer text-ink-muted hover:text-ink">Post an update</summary>
+      <form
+        className="mt-2 flex flex-wrap items-start gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          post.mutate({ incidentId, status, message }, { onSuccess: () => setMessage('') })
+        }}
+      >
+        <label className="sr-only" htmlFor={`update-status-${incidentId}`}>
+          Status
+        </label>
+        <select
+          id={`update-status-${incidentId}`}
+          name="status"
+          value={status}
+          onChange={(e) => setStatus(e.target.value as IncidentUpdateStatus)}
+          className={`${inputClass} w-auto`}
+        >
+          {INCIDENT_UPDATE_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {UPDATE_LABEL[s]}
+            </option>
+          ))}
+        </select>
+        <label className="sr-only" htmlFor={`update-message-${incidentId}`}>
+          Message
+        </label>
+        <input
+          id={`update-message-${incidentId}`}
+          name="message"
+          value={message}
+          maxLength={2000}
+          placeholder="What customers should know"
+          onChange={(e) => setMessage(e.target.value)}
+          className={`${inputClass} min-w-0 flex-1`}
+        />
+        <button type="submit" className={secondaryButton} disabled={post.isPending}>
+          {post.isPending ? 'Posting…' : 'Post update'}
+        </button>
+        {post.isError && (
+          <p role="alert" className="w-full text-down">
+            {errorMessage(post.error)}
+          </p>
+        )}
+      </form>
+    </details>
+  )
+}
+
 function percentileHint(range: StatsRange, share: string) {
   return ROLLUP_RANGES.includes(range) ? 'estimated from hourly histograms' : `${share} were faster`
 }
 
 function IncidentsSection({ id, now }: { id: string; now: number }) {
   const incidents = useIncidents(id)
+  const canEdit = useCanEdit()
+  const deleteUpdate = useDeleteIncidentUpdate()
   return (
-    <Card title="Incidents" subtitle="Opened when the failure threshold is reached, resolved by the next successful check.">
+    <Card
+      title="Incidents"
+      subtitle="Opened when the failure threshold is reached, resolved by the next successful check. Updates appear on the public status page for public monitors."
+    >
       {incidents.isPending ? (
         <Skeleton className="h-24" />
       ) : !incidents.data ? (
@@ -417,22 +490,44 @@ function IncidentsSection({ id, now }: { id: string; now: number }) {
         <p className="py-6 text-center text-sm text-ink-muted">No incidents. Every check so far has passed or recovered before the threshold.</p>
       ) : (
         <Table head={['Started', 'Duration', 'Resolved', 'Cause']}>
-          {incidents.data.map((incident) => (
-            <tr key={incident.id} className="border-t border-black/5">
-              <td className="px-3 py-2">{formatDateTime(incident.startedAt)}</td>
-              <td className="px-3 py-2">
-                {incident.resolvedAt ? (
-                  formatDuration(incident.durationSeconds)
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    <StatusDot status="DOWN" pulse />
-                    Ongoing · {formatDuration((now - Date.parse(incident.startedAt)) / 1000)}
-                  </span>
-                )}
-              </td>
-              <td className="px-3 py-2">{incident.resolvedAt ? formatDateTime(incident.resolvedAt) : '—'}</td>
-              <td className="px-3 py-2 text-ink-muted">{incident.cause}</td>
-            </tr>
+          {incidents.data.map((incident, index) => (
+            <Fragment key={incident.id}>
+              <tr className="border-t border-black/5" data-incident-id={incident.id}>
+                <td className="px-3 py-2">{formatDateTime(incident.startedAt)}</td>
+                <td className="px-3 py-2">
+                  {incident.resolvedAt ? (
+                    formatDuration(incident.durationSeconds)
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <StatusDot status="DOWN" pulse />
+                      Ongoing · {formatDuration((now - Date.parse(incident.startedAt)) / 1000)}
+                    </span>
+                  )}
+                </td>
+                <td className="px-3 py-2">{incident.resolvedAt ? formatDateTime(incident.resolvedAt) : '—'}</td>
+                <td className="px-3 py-2 text-ink-muted">{incident.cause}</td>
+              </tr>
+              {/* Admins can post on the three latest incidents, so a flappy monitor's list stays short. */}
+              {(incident.updates.length > 0 || (canEdit && index < 3)) && (
+                <tr>
+                  <td colSpan={4} className="space-y-2 px-3 pb-3">
+                    <IncidentTimeline
+                      updates={incident.updates}
+                      onDelete={
+                        canEdit
+                          ? (u) => {
+                              if (confirm('Delete this update?')) deleteUpdate.mutate({ incidentId: incident.id, updateId: u.id })
+                            }
+                          : undefined
+                      }
+                    />
+                    {canEdit && index < 3 && (
+                      <IncidentUpdateForm incidentId={incident.id} resolved={incident.resolvedAt !== null} />
+                    )}
+                  </td>
+                </tr>
+              )}
+            </Fragment>
           ))}
         </Table>
       )}

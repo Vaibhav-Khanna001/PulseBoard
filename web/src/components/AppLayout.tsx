@@ -22,6 +22,9 @@ export function AppLayout() {
             <NavLink to="/" end className={navLink}>
               Monitors
             </NavLink>
+            <NavLink to="/maintenance" className={navLink}>
+              Maintenance
+            </NavLink>
             <a href="/status" target="_blank" rel="noreferrer" className={navLink({ isActive: false })}>
               Status page ↗
             </a>
