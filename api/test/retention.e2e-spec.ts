@@ -6,7 +6,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource, Like } from 'typeorm';
 import { ChecksModule } from '../src/checks/checks.module.js';
 import { RetentionService } from '../src/checks/retention.service.js';
-import { typeOrmOptions } from '../src/database.config.js';
+import { createDataSource, typeOrmOptions } from '../src/database.config.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
 
 const PREFIX = 'retention-test-';
@@ -19,7 +19,11 @@ describe('RetentionService (PostgreSQL)', () => {
     moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env', '../.env'] }),
-        TypeOrmModule.forRootAsync({ inject: [ConfigService], useFactory: typeOrmOptions }),
+        TypeOrmModule.forRootAsync({
+          inject: [ConfigService],
+          useFactory: typeOrmOptions,
+          dataSourceFactory: createDataSource,
+        }),
         ChecksModule,
       ],
     }).compile();

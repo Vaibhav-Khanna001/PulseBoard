@@ -20,8 +20,6 @@ services:
         value: "true"
       - key: DEMO_MODE
         value: "true"
-      - key: DB_SYNC
-        value: "true"
 
   # React app on Render's CDN. /api/* is proxied to the API, so the browser
   # still calls a relative /api path and no CORS is needed.

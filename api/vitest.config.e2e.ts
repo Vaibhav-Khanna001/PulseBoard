@@ -13,8 +13,8 @@ export default {
     root: './',
     include: ['**/*.e2e-spec.ts'],
     globalSetup: ['./test/global-setup.ts'],
-    // Files share one database, so they run one at a time (no schema-sync races).
+    // Files share one database, so they run one at a time (and recreate it in global setup).
     fileParallelism: false,
-    env: { DATABASE_URL: testDatabaseUrl, DB_SYNC: 'true', DEMO_MODE: 'false' },
+    env: { DATABASE_URL: testDatabaseUrl, DEMO_MODE: 'false' },
   },
 };

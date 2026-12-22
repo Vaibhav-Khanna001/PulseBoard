@@ -281,7 +281,6 @@ The dev servers and the full Docker stack can run at the same time: in Docker th
 | `POSTGRES_PORT` | `5433` | Host port for PostgreSQL (5433 avoids clashing with a local Postgres on 5432) |
 | `DATABASE_URL` | `postgres://pulse:pulse@localhost:5433/pulseboard` | Used by the API in local development; Compose overrides it with the `db` host |
 | `PORT` | `3000` | API port. In Docker the API is not published on the host; it is reached through nginx at `/api` |
-| `DB_SYNC` | `true` | Sync the schema from the entities (development) |
 | `DEMO_MODE` | `true` | Seeds demo monitors and enables the `/api/demo/*` endpoints |
 | `WEB_PORT` | `8080` | Host port for the Docker stack (nginx) |
 | `ADMIN_PASSWORD` | unset | When set, every change needs this password (via `/api/auth/login`); reads stay public. Unset means anyone can make changes |
@@ -358,7 +357,6 @@ PulseBoard/
 These choices were deliberate, to keep the first version small:
 
 - **Polling, not push.** The UI refreshes every 10 s through TanStack Query, which is simple and cache-friendly. Server-Sent Events are the next step.
-- **Schema sync instead of migrations.** TypeORM `synchronize` keeps the first version simple. Production would run versioned migrations with `DB_SYNC=false`.
 - **One admin, not user accounts.** A single password protects changes, which suits one team. The login lockout counts failures for the whole server rather than per client, so an attack also locks the admin out for 15 minutes.
 - **Raw checks are kept for 30 days, then deleted.** Long-term trends would need hourly roll-ups, or `check_results` partitioned by month.
 - **The SSRF guard checks addresses before connecting.** A DNS server that answers differently a moment later (DNS rebinding) could get past it; pinning the checked address in the HTTP client would close that gap. Off by default, because self-hosters often monitor services on their own network.

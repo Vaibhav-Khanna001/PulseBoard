@@ -4,7 +4,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module.js';
 import { ChecksModule } from './checks/checks.module.js';
-import { typeOrmOptions } from './database.config.js';
+import { createDataSource, typeOrmOptions } from './database.config.js';
 import { DemoModule } from './demo/demo.module.js';
 import { HealthModule } from './health/health.module.js';
 import { IncidentsModule } from './incidents/incidents.module.js';
@@ -17,7 +17,11 @@ import { StatsModule } from './stats/stats.module.js';
     // Real environment variables (set by Compose in Docker) always win.
     ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env', '../.env'] }),
 
-    TypeOrmModule.forRootAsync({ inject: [ConfigService], useFactory: typeOrmOptions }),
+    TypeOrmModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: typeOrmOptions,
+      dataSourceFactory: createDataSource,
+    }),
     ScheduleModule.forRoot(),
 
     MonitorsModule,

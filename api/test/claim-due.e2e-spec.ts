@@ -6,7 +6,7 @@ import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource, Like } from 'typeorm';
-import { typeOrmOptions } from '../src/database.config.js';
+import { createDataSource, typeOrmOptions } from '../src/database.config.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
 import { MonitorsModule } from '../src/monitors/monitors.module.js';
 import { MonitorsService } from '../src/monitors/monitors.service.js';
@@ -22,7 +22,11 @@ describe('MonitorsService.claimDue (PostgreSQL)', () => {
     moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env', '../.env'] }),
-        TypeOrmModule.forRootAsync({ inject: [ConfigService], useFactory: typeOrmOptions }),
+        TypeOrmModule.forRootAsync({
+          inject: [ConfigService],
+          useFactory: typeOrmOptions,
+          dataSourceFactory: createDataSource,
+        }),
         MonitorsModule,
       ],
     }).compile();

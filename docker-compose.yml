@@ -25,7 +25,6 @@ services:
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-pulse}:${POSTGRES_PASSWORD:-pulse}@db:5432/${POSTGRES_DB:-pulseboard}
       PORT: 3000
-      DB_SYNC: ${DB_SYNC:-true}
       DEMO_MODE: ${DEMO_MODE:-true}
       # Optional: alert messages link to ${PUBLIC_URL}/monitors/<id> when set.
       PUBLIC_URL: ${PUBLIC_URL:-}

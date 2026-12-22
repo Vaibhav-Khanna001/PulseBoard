@@ -13,7 +13,7 @@ import { AlertsService } from '../src/alerts/alerts.service.js';
 import { CheckRunnerService } from '../src/checks/check-runner.service.js';
 import { CheckResult } from '../src/checks/check-result.entity.js';
 import { ChecksModule } from '../src/checks/checks.module.js';
-import { typeOrmOptions } from '../src/database.config.js';
+import { createDataSource, typeOrmOptions } from '../src/database.config.js';
 import { Incident } from '../src/incidents/incident.entity.js';
 import { IncidentsModule } from '../src/incidents/incidents.module.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
@@ -40,7 +40,11 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
     moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env', '../.env'] }),
-        TypeOrmModule.forRootAsync({ inject: [ConfigService], useFactory: typeOrmOptions }),
+        TypeOrmModule.forRootAsync({
+          inject: [ConfigService],
+          useFactory: typeOrmOptions,
+          dataSourceFactory: createDataSource,
+        }),
         ChecksModule,
         IncidentsModule,
       ],
