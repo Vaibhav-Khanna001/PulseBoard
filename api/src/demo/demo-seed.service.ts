@@ -1,13 +1,19 @@
+import { randomBytes } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import type { OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataSource } from 'typeorm';
+import { DataSource, IsNull } from 'typeorm';
 import { Monitor } from '../monitors/monitor.entity.js';
+import { demoCatalog } from './demo-catalog.js';
 
 /** Any constant works; it only has to be the same in every replica. */
 const SEED_LOCK_KEY = 70_412_026;
 
-/** Fills an empty database with demo monitors, so the dashboard is alive within seconds. */
+/**
+ * Keeps the demo catalog complete: at start-up, every catalog monitor that is
+ * missing (matched by name) is created, so an existing database picks up new demo
+ * services too. Monitors added by hand are never touched.
+ */
 @Injectable()
 export class DemoSeedService implements OnApplicationBootstrap {
   private readonly logger = new Logger(DemoSeedService.name);
@@ -20,32 +26,37 @@ export class DemoSeedService implements OnApplicationBootstrap {
   async onApplicationBootstrap(): Promise<void> {
     const self = `http://localhost:${this.config.get<string>('PORT') ?? '3000'}/api/demo`;
 
-    const seeded = await this.dataSource.transaction(async (em) => {
-      // Several replicas can start at once. The advisory lock lets only one of them
-      // check for an empty table and seed it; the others wait, then see it is not empty.
+    const added = await this.dataSource.transaction(async (em) => {
+      // Several replicas can start at once; the advisory lock lets one of them seed.
       await em.query('SELECT pg_advisory_xact_lock($1)', [SEED_LOCK_KEY]);
-      if ((await em.count(Monitor)) > 0) return 0;
+      const existing = new Set(
+        (await em.find(Monitor, { select: { name: true } })).map((m) => m.name),
+      );
+      const catalog = demoCatalog(self);
 
-      const monitors = em.create(Monitor, [
-        { name: 'GitHub', url: 'https://github.com', intervalSeconds: 60 },
-        { name: 'Wikipedia', url: 'https://www.wikipedia.org', intervalSeconds: 60 },
-        {
-          name: 'Payments API (demo)',
-          url: `${self}/flaky`,
-          intervalSeconds: 10,
-          failureThreshold: 2,
-        },
-        {
-          name: 'Legacy reports (demo)',
-          url: `${self}/down`,
-          intervalSeconds: 30,
-          isPublic: false,
-        },
-      ]);
-      await em.save(monitors);
-      return monitors.length;
+      const missing = catalog
+        .filter((m) => !existing.has(m.name))
+        .map((m) =>
+          em.create(Monitor, {
+            ...m,
+            heartbeatToken: m.type === 'HEARTBEAT' ? randomBytes(24).toString('base64url') : null,
+          }),
+        );
+      await em.save(missing);
+
+      // v1 demo monitors predate groups: give them their section.
+      for (const m of catalog) {
+        if (existing.has(m.name) && m.groupName) {
+          await em.update(
+            Monitor,
+            { name: m.name, groupName: IsNull() },
+            { groupName: m.groupName },
+          );
+        }
+      }
+      return missing.length;
     });
 
-    if (seeded > 0) this.logger.log(`Seeded ${seeded} demo monitors`);
+    if (added > 0) this.logger.log(`Added ${added} demo monitors`);
   }
 }

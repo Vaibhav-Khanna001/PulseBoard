@@ -21,6 +21,34 @@ export class DemoController {
     return { status: 'ok' };
   }
 
+  /** A fast, steady service. */
+  @Get('auth')
+  async auth(): Promise<{ status: 'ok' }> {
+    await sleep(20 + Math.floor(Math.random() * 60));
+    return { status: 'ok' };
+  }
+
+  /** Usually quick, but about 1 request in 5 takes 1.2–2.5 s (a latency spike). */
+  @Get('search')
+  async search(): Promise<{ status: 'ok' }> {
+    const spike = Math.random() < 0.2;
+    await sleep(
+      spike ? 1200 + Math.floor(Math.random() * 1300) : 80 + Math.floor(Math.random() * 120),
+    );
+    return { status: 'ok' };
+  }
+
+  /** JSON health document; reports "degraded" about 10% of the time (a JSON check catches it). */
+  @Get('inventory')
+  async inventory(): Promise<{ status: 'ok' | 'degraded'; queueDepth: number }> {
+    await sleep(40 + Math.floor(Math.random() * 100));
+    const degraded = Math.random() < 0.1;
+    return {
+      status: degraded ? 'degraded' : 'ok',
+      queueDepth: degraded ? 950 : Math.floor(Math.random() * 40),
+    };
+  }
+
   /** Always down. */
   @Get('down')
   down(): never {
