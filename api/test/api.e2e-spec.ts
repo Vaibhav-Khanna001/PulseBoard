@@ -193,6 +193,24 @@ describe('REST API (HTTP end to end)', () => {
       .expect(400);
   });
 
+  it('sends a test alert and reports the delivery', async () => {
+    // The local target server answers 200 to any request, so it can act as the webhook.
+    const m = await createMonitor({ webhookUrl: targetUrl });
+    const res = await request(http).post(`/api/monitors/${m.id}/alerts/test`).expect(200);
+    expect(res.body).toEqual({
+      delivered: true,
+      channel: 'webhook',
+      statusCode: 200,
+      error: null,
+      attempts: 1,
+    });
+
+    const without = await createMonitor();
+    const err = await request(http).post(`/api/monitors/${without.id}/alerts/test`).expect(400);
+    expect(err.body.message).toBe('Monitor has no alert webhook');
+    await request(http).post(`/api/monitors/${MISSING_ID}/alerts/test`).expect(404);
+  });
+
   it('deletes a monitor with its history', async () => {
     const m = await createMonitor();
     await request(http).post(`/api/monitors/${m.id}/check`).expect(201);

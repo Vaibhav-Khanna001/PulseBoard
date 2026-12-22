@@ -108,8 +108,11 @@ export class Monitor {
   @Exclude({ toPlainOnly: true })
   webhookUrl: string | null;
 
-  /** Which kind of webhook receives this monitor's alerts; null when alerts are off. */
-  @ApiProperty({ enum: ALERT_CHANNELS, nullable: true })
+  @ApiProperty({
+    enum: ALERT_CHANNELS,
+    nullable: true,
+    description: "Which kind of webhook receives this monitor's alerts; null when alerts are off.",
+  })
   @Expose()
   get alertChannel(): AlertChannel | null {
     return this.webhookUrl ? detectChannel(this.webhookUrl) : null;
