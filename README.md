@@ -17,8 +17,10 @@
 
 <p>
   <a href="#quick-start">Quick start</a> ·
+  <a href="#screenshots">Screenshots</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#engineering-highlights">Engineering highlights</a> ·
+  <a href="#testing">Testing</a> ·
   <a href="#api">API</a>
 </p>
 
@@ -26,7 +28,9 @@
 
 PulseBoard checks your websites and APIs on a schedule and records their response times. It detects outages automatically and publishes a status page you can share with your customers.
 
-<!-- Screenshot: ![PulseBoard dashboard](docs/dashboard.png) -->
+<p align="center">
+  <img src="docs/dashboard.png" alt="PulseBoard dashboard: summary counts and four monitors, each with a status badge, 24-hour uptime, last response time and a bar of its last 30 checks" width="900" />
+</p>
 
 ## The problem
 
@@ -41,6 +45,13 @@ Small teams usually learn that their site is down from a customer. Hosted monito
 - **Monitor controls:** pause, resume and "check now" for every monitor.
 - **Demo mode:** seeds real services plus simulated flaky and failing ones, so the dashboard shows activity within seconds.
 - **API docs:** generated with Swagger at `/api/docs`.
+
+## Screenshots
+
+| Monitor detail | Public status page |
+|---|---|
+| <img src="docs/monitor-detail.png" alt="Monitor detail page: uptime, average and p95 latency tiles, a response-time chart with the p95 line, and the incident history" /> | <img src="docs/status-page.png" alt="Public status page: an 'All systems operational' banner and an uptime bar of the last 60 checks for each public service" /> |
+| Uptime, average and p95 latency, a response-time chart over 1 h, 24 h or 7 d, and every incident with its duration and cause. | What customers see: an overall banner and the last 60 checks per service. Internal URLs and private monitors never appear. |
 
 ## Quick start
 
@@ -65,6 +76,8 @@ docker compose up --build
 4. Open `/status` in another tab. That page is what your customers would see.
 5. Add your own site with **Add monitor**.
 
+Behind a company network and a monitor shows `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`? See [Troubleshooting](#troubleshooting).
+
 ## Architecture
 
 ```mermaid
@@ -85,6 +98,27 @@ flowchart LR
 
 The REST API and the scheduler run in the same NestJS process. The scheduler keeps no timer per monitor. Every 5 seconds it asks PostgreSQL which monitors are due and claims them. The schedule lives in the database, so it survives restarts, and several API replicas can run side by side.
 
+### Scaling out
+
+Run three API replicas behind the same nginx:
+
+```bash
+docker compose up -d --scale api=3
+```
+
+Each replica runs its own scheduler, and PostgreSQL decides which replica checks which monitor. This query shows the shortest gap between two checks of the same monitor:
+
+```sql
+SELECT m.name, m.interval_seconds, min(gap) AS shortest_gap
+  FROM (SELECT monitor_id,
+               checked_at - lag(checked_at) OVER (PARTITION BY monitor_id ORDER BY checked_at) AS gap
+          FROM check_results) t
+  JOIN monitors m ON m.id = t.monitor_id
+ GROUP BY m.name, m.interval_seconds;
+```
+
+With three replicas, every shortest gap is at least the monitor's interval, so no monitor was checked twice. Every request through nginx still succeeds, and the demo data is seeded exactly once, because the seed runs under a PostgreSQL advisory lock.
+
 ### Engineering highlights
 
 | Decision | Why it matters |
@@ -95,19 +129,22 @@ The REST API and the scheduler run in the same NestJS process. The scheduler kee
 | **No locks held during network calls** | The HTTP check runs first. The short transaction that records it starts only after the check finishes, so a slow endpoint never holds a database lock. |
 | **Analytics in SQL** | The SQL queries compute the stats instead of JavaScript: p95 with `percentile_cont`, uptime with `count(*) FILTER (...)`, time buckets with `date_bin`, and the last N checks per monitor with a `LATERAL` join. A `(monitor_id, checked_at)` index backs all of them. |
 | **Isolated, bounded checks** | Each check has its own timeout (`AbortSignal.timeout`) and runs in the background, up to 200 at once per replica, and the same monitor is never checked twice at the same time. A slow or dead endpoint never delays the others. |
-| **Production-shaped containers** | Multi-stage images (API 353 MB, web 73 MB) and a non-root API user. nginx serves the SPA, caches hashed assets for a year and reverse-proxies `/api`, so the app is same-origin and needs no CORS. It resolves the API through Docker's DNS on each request, so it keeps working when the API container is replaced or scaled (`docker compose up --scale api=3`). Health checks and `depends_on: service_healthy` start the services in order: db, then api, then web. |
+| **Horizontal scaling, verified** | Three API replicas run side by side with no coordinator: no monitor is checked twice, and the demo seed runs once under `pg_advisory_xact_lock`. See [Scaling out](#scaling-out). |
+| **Production-shaped containers** | Multi-stage images (API 353 MB, web 73 MB) and a non-root API user. nginx serves the SPA, caches hashed assets for a year and reverse-proxies `/api`, so the app is same-origin and needs no CORS. It resolves the API through Docker's DNS on each request, so it keeps working when the API container is replaced or scaled. Health checks and `depends_on: service_healthy` start the services in order: db, then api, then web. Once the images are built, every public monitor is green about 25 seconds after `docker compose up`. |
 | **A UI that never overstates health** | Minutes where every check failed, or where no checks ran, show as gaps in the latency chart, not as zeros. When the API stops responding, the "Live" indicator switches to "Reconnecting", and pages keep their last data with a notice, then recover on their own. Validation rules live only on the server, and the form shows its messages. |
 | **Small public bundle** | The detail page, the only one with charts, is lazy-loaded. The dashboard and public status page download 100 kB of gzipped JavaScript instead of 218 kB. |
 | **Safe public surface** | `/status` returns only the monitors marked public, and never their URLs. |
+| **Typed end to end** | TypeScript `strict` in both apps, with no `any`. The OpenAPI document is generated from the DTOs, and whole numbers are typed as integers. |
 
 ## Tech stack
 
 | Layer | Technology |
 |---|---|
 | Frontend | React 19, TypeScript, Vite 8, TanStack Query, React Router, Recharts, Tailwind CSS |
-| Backend | NestJS 12 (ESM), TypeORM, @nestjs/schedule, class-validator, Swagger, Vitest |
+| Backend | NestJS 12 (ESM), TypeORM, @nestjs/schedule, class-validator, Swagger |
 | Database | PostgreSQL 16 |
 | Infrastructure | Docker, Docker Compose, Nginx |
+| Quality | Vitest, Supertest, oxlint (type-aware), TypeScript strict |
 
 ## Data model
 
@@ -155,9 +192,28 @@ Indexes:
 - `check_results (monitor_id, checked_at)` serves every stats query.
 - `UNIQUE incidents (monitor_id) WHERE resolved_at IS NULL` allows at most one open incident per monitor.
 
+## Testing
+
+76 automated tests. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks.
+
+| Suite | Tests | What it proves |
+|---|---|---|
+| Unit (`npm test`) | 42 | The incident state machine; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; request validation; overall status. |
+| Job claiming | 3 | Eight concurrent claimers over 200 due monitors never receive the same monitor. Paused and not-yet-due monitors are skipped. |
+| Check recording | 4 | A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. |
+| Stats SQL | 12 | Exact uptime, average and p95 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. |
+| HTTP end to end | 15 | The whole app over HTTP: health, validation messages, 400 and 404 handling, pause and resume, "check now", the status page never leaking URLs, cascade delete and the OpenAPI document. |
+
+```bash
+docker compose up -d db                   # PostgreSQL on localhost:5433
+cd api && npm test                        # unit tests
+cd api && npm run test:e2e                # integration tests, in a separate pulseboard_test database
+cd api && npm run lint && cd ../web && npm run lint
+```
+
 ## API
 
-All routes are under `/api`. Full interactive docs are at `/api/docs`.
+All routes are under `/api`. Full interactive docs are at `/api/docs`, and the OpenAPI JSON is at `/api/docs-json`.
 
 | Method | Endpoint | Description |
 |---|---|---|
@@ -188,10 +244,10 @@ cp .env.example .env
 docker compose up -d db                        # PostgreSQL only
 cd api && npm install && npm run start:dev     # http://localhost:3000/api
 cd web && npm install && npm run dev           # http://localhost:5173 (proxies /api)
-cd api && npm test                             # unit tests
-cd api && npm run test:e2e                     # integration tests (separate pulseboard_test DB)
 docker compose down -v                         # reset the database
 ```
+
+The dev servers and the full Docker stack can run at the same time: in Docker the API is reached only through nginx on 8080, so port 3000 stays free. Tests are described in [Testing](#testing).
 
 ### Environment variables
 
@@ -229,16 +285,22 @@ docker compose down -v                         # reset the database
 
 ```
 PulseBoard/
-├── docker-compose.yml
+├── docker-compose.yml      db, api and web, with health checks
+├── docs/                   screenshots
 ├── api/                    NestJS: REST API and check scheduler
-│   └── src/
-│       ├── monitors/       entity, DTOs, CRUD, job claiming
-│       ├── checks/         checker, scheduler, incident state machine
-│       ├── incidents/
-│       ├── stats/          SQL analytics and the public status endpoint
-│       ├── demo/           demo endpoints and seed data
-│       └── health/
-└── web/                    React SPA, served by Nginx in production
+│   ├── Dockerfile          multi-stage, runs as a non-root user
+│   ├── src/
+│   │   ├── main.ts         bootstrap; app.setup.ts holds the shared HTTP setup
+│   │   ├── monitors/       entity, DTOs, CRUD, job claiming
+│   │   ├── checks/         checker, scheduler, incident state machine
+│   │   ├── incidents/
+│   │   ├── stats/          SQL analytics and the public status endpoint
+│   │   ├── demo/           demo endpoints and seed data
+│   │   └── health/
+│   └── test/               integration and HTTP end-to-end tests (PostgreSQL)
+└── web/                    React SPA
+    ├── Dockerfile          builds the app, serves it with nginx
+    ├── nginx.conf          SPA fallback, asset caching, /api reverse proxy
     └── src/
         ├── api/            typed client and TanStack Query hooks
         ├── components/     StatusBadge, UptimeBar, LatencyChart, ...
@@ -254,11 +316,10 @@ These choices were deliberate, to keep the first version small:
 - **No authentication.** PulseBoard assumes a single team self-hosting it on a private network. JWT auth on write routes is planned, and `/status` stays public.
 - **Check history grows without limit.** That is fine for a demo. Production would roll up old checks or partition `check_results` by month.
 - **SSRF.** The server fetches URLs that users supply. A multi-tenant deployment would have to block private and loopback addresses. Demo mode needs `localhost`, so it allows them.
-- **Scheduler in the API process.** This is fine at this scale. Claiming already happens in SQL, so moving it to a separate worker is a deployment change, not a rewrite.
+- **Scheduler in the API process.** This is fine at this scale, and replicas already share the work safely. Claiming happens in SQL, so moving it to a separate worker is a deployment change, not a rewrite.
 
 **Roadmap:**
 - Slack/Discord webhook alerts
-- Proving horizontal scaling with `--scale api=3`
 - Migrations
 - GitHub Actions CI
 - Live updates over SSE
