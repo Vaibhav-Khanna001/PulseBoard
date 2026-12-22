@@ -67,3 +67,70 @@ test('a heartbeat monitor shows its ping URL and turns up when pinged', async ({
   await page.getByRole('button', { name: 'Delete' }).click()
   await expect(page.getByRole('link', { name: new RegExp(name) })).toHaveCount(0)
 })
+
+test('admin schedules and cancels a maintenance window', async ({ page }) => {
+  const title = `e2e window ${Date.now()}`
+  await page.goto('/')
+  await logIn(page, password!)
+  await page.getByRole('link', { name: 'Maintenance' }).click()
+  await page.getByRole('button', { name: 'Schedule maintenance' }).click()
+  await page.getByLabel('Title').fill(title)
+  // A future window, so the shared demo monitors keep being checked.
+  const local = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+  const start = new Date(Date.now() + 2 * 86_400_000)
+  await page.getByLabel('Starts').fill(local(start))
+  await page.getByLabel('Ends').fill(local(new Date(start.getTime() + 3_600_000)))
+  await page.getByRole('button', { name: 'Schedule', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText(/monitorIds/)
+  await page.getByLabel('Docker Hub').check()
+  await page.getByRole('button', { name: 'Schedule', exact: true }).click()
+
+  const row = page.locator('[data-window]', { hasText: title })
+  await expect(page.getByRole('region', { name: 'Scheduled' }).locator('[data-window]', { hasText: title })).toBeVisible()
+  await page.goto('/status')
+  await expect(page.locator('[data-maintenance]', { hasText: title })).toBeVisible()
+
+  await page.goto('/maintenance')
+  page.once('dialog', (dialog) => dialog.accept())
+  await row.getByRole('button', { name: 'Cancel' }).click()
+  await expect(row).toHaveCount(0)
+})
+
+test('admin posts an incident update that visitors see, then deletes it', async ({ page }) => {
+  const stamp = Date.now()
+  const message = `e2e update ${stamp}`
+  // An always-failing public monitor with threshold 1: one check opens an incident.
+  const login = await page.request.post('/api/auth/login', { data: { password } })
+  const { token } = (await login.json()) as { token: string }
+  const headers = { authorization: `Bearer ${token}` }
+  const created = await page.request.post('/api/monitors', {
+    headers,
+    data: { name: `e2e incident ${stamp}`, url: 'http://localhost:3000/api/demo/down', failureThreshold: 1, intervalSeconds: 3600 },
+  })
+  expect(created.ok()).toBe(true)
+  const { id } = (await created.json()) as { id: string }
+  try {
+    expect((await page.request.post(`/api/monitors/${id}/check`, { headers })).ok()).toBe(true)
+
+    await page.goto('/')
+    await logIn(page, password!)
+    await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible() // token stored before navigating
+    await page.goto(`/monitors/${id}`)
+    const form = page.locator('details', { hasText: 'Post an update' }).first()
+    await form.locator('summary').click()
+    await form.getByLabel('Status').selectOption('IDENTIFIED')
+    await form.getByLabel('Message').fill(message)
+    await form.getByRole('button', { name: 'Post update' }).click()
+    await expect(page.locator('[data-update-status="IDENTIFIED"]', { hasText: message })).toBeVisible()
+
+    await page.goto('/status/history')
+    await expect(page.getByText(message)).toBeVisible()
+
+    await page.goto(`/monitors/${id}`)
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.locator('[data-update-status]', { hasText: message }).getByRole('button', { name: 'Delete' }).click()
+    await expect(page.getByText(message)).toHaveCount(0)
+  } finally {
+    await page.request.delete(`/api/monitors/${id}`, { headers })
+  }
+})

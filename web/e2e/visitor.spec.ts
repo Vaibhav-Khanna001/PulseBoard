@@ -22,12 +22,13 @@ test('detail page shows stats and the latency chart', async ({ page }) => {
 test('public status page shows a banner and hides private monitors', async ({ page }) => {
   await page.goto('/status')
   await expect(
-    page.getByText(/All systems operational|Degraded performance|Partial outage|Major outage/),
+    page.getByText(/All systems operational|Degraded performance|Partial outage|Major outage|Under maintenance/),
   ).toBeVisible()
-  await expect(page.getByText('Payments API (demo)')).toBeVisible()
+  // Scoped to the service rows: the name can also appear under Recent incidents.
+  const payments = page.locator('[data-monitor-row="Payments API (demo)"]')
+  await expect(payments).toBeVisible()
   await expect(page.getByText('Legacy reports (demo)')).toHaveCount(0)
   // 90 daily segments per service, today last.
-  const payments = page.locator('[data-monitor-row="Payments API (demo)"]')
   await expect(payments.locator('[data-day]')).toHaveCount(90)
   await expect(payments.locator('[data-day]').last()).toHaveAttribute('title', /uptime|no data/)
 })
@@ -51,6 +52,19 @@ test('a monitor with an SLO shows its error budget and latency percentiles', asy
   await expect(page.getByRole('cell', { name: 'Last 1h' })).toBeVisible()
   await expect(page.getByText('P99 response')).toBeVisible()
   await expect(page.locator('.recharts-line')).toHaveCount(3)
+})
+
+test('status page groups services and links to the incident history', async ({ page }) => {
+  await page.goto('/status')
+  for (const group of ['Acme platform (simulated)', 'Developer tools', 'Internet infrastructure']) {
+    await expect(page.getByRole('heading', { level: 3, name: group })).toBeVisible()
+  }
+  // The demo always keeps one upcoming window.
+  await expect(page.locator('[data-maintenance]').getByText('Inventory database upgrade (demo)')).toBeVisible()
+  await page.getByRole('link', { name: 'Incident history' }).click()
+  await expect(page).toHaveURL(/\/status\/history$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'Incident history' })).toBeVisible()
+  await expect(page.locator('[data-incident]').first()).toBeVisible()
 })
 
 test('unknown pages show a not-found message', async ({ page }) => {
