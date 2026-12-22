@@ -184,6 +184,18 @@ describe('AlertsService', () => {
     expect(received).toHaveLength(2); // failed once, then delivered
   });
 
+  it('refuses a webhook on a private address with BLOCK_PRIVATE_URLS=true, without retrying', async () => {
+    const service = makeService({ BLOCK_PRIVATE_URLS: 'true' });
+    expect(await service.deliver(`${base}/hook`, event)).toEqual({
+      delivered: false,
+      channel: 'webhook',
+      statusCode: null,
+      error: 'Blocked: 127.0.0.1 is a private address',
+      attempts: 1,
+    });
+    expect(received).toHaveLength(0);
+  });
+
   it('builds a link to the monitor from PUBLIC_URL', () => {
     expect(makeService().linkFor('m1')).toBeNull();
     expect(

@@ -3,6 +3,7 @@ import type { OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describeFetchError } from '../checks/checker.service.js';
+import { privateAddressOf } from '../checks/url-guard.js';
 import { buildPayload, detectChannel } from './alert-message.js';
 import type { AlertChannel, AlertEvent } from './alert-message.js';
 
@@ -39,8 +40,12 @@ export class AlertsService implements OnApplicationShutdown {
   /** Wait before each retry; three attempts in all. Tests shorten these. */
   retryDelaysMs = [1_000, 4_000];
   timeoutMs = 5_000;
+  /** BLOCK_PRIVATE_URLS=true: refuse webhooks on private addresses (public deployments). */
+  blockPrivateAddresses: boolean;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly config: ConfigService) {
+    this.blockPrivateAddresses = config.get<string>('BLOCK_PRIVATE_URLS') === 'true';
+  }
 
   /** Link to the monitor's page, when PUBLIC_URL says where PulseBoard is served. */
   linkFor(monitorId: string): string | null {
@@ -97,6 +102,15 @@ export class AlertsService implements OnApplicationShutdown {
 
   private async post(url: string, body: string): Promise<AttemptResult> {
     try {
+      const blocked = this.blockPrivateAddresses ? await privateAddressOf(url) : null;
+      if (blocked) {
+        return {
+          delivered: false,
+          statusCode: null,
+          error: `Blocked: ${blocked} is a private address`,
+          retryable: false,
+        };
+      }
       const res = await fetch(url, {
         method: 'POST',
         headers: {

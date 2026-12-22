@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import { ConfigService } from '@nestjs/config';
 import { CheckerService } from './checker.service.js';
 import type { CheckTarget } from './checker.service.js';
 
@@ -20,6 +21,13 @@ function startServer(): Promise<Server> {
       case '/redirect':
         res.writeHead(302, { location: '/ok' }).end();
         break;
+      case '/loop':
+        res.writeHead(302, { location: '/loop' }).end();
+        break;
+      case '/to-ip':
+        // From the "own origin" (localhost) to the same server by its IP address.
+        res.writeHead(302, { location: `http://127.0.0.1:${(server.address() as AddressInfo).port}/ok` }).end();
+        break;
       case '/slow':
         setTimeout(() => res.writeHead(200).end('late'), 1_000);
         break;
@@ -31,7 +39,7 @@ function startServer(): Promise<Server> {
 }
 
 describe('CheckerService', () => {
-  const checker = new CheckerService();
+  const checker = new CheckerService(new ConfigService({}));
   let server: Server;
   let base: string;
 
@@ -127,6 +135,46 @@ describe('CheckerService', () => {
     expect(await checker.check(target('', { url: 'http://127.0.0.1:9/' }))).toMatchObject({
       isUp: false,
       error: 'bad port',
+    });
+  });
+
+  it('gives up after 5 redirects', async () => {
+    expect(await checker.check(target('/loop'))).toMatchObject({
+      isUp: false,
+      error: 'More than 5 redirects',
+    });
+  });
+
+  describe('with BLOCK_PRIVATE_URLS=true', () => {
+    let guarded: CheckerService;
+
+    beforeAll(() => {
+      const port = String((server.address() as AddressInfo).port);
+      guarded = new CheckerService(new ConfigService({ BLOCK_PRIVATE_URLS: 'true', PORT: port }));
+    });
+
+    it('refuses private addresses without connecting', async () => {
+      expect(await guarded.check(target('/ok'))).toEqual({
+        isUp: false,
+        statusCode: null,
+        responseTimeMs: null,
+        error: 'Blocked: 127.0.0.1 is a private address',
+      });
+      const metadata = await guarded.check({ ...target(''), url: 'http://169.254.169.254/latest/' });
+      expect(metadata.error).toBe('Blocked: 169.254.169.254 is a private address');
+    });
+
+    it("still reaches the API's own demo endpoints on localhost:PORT", async () => {
+      const own = `http://localhost:${(server.address() as AddressInfo).port}`;
+      expect(await guarded.check({ ...target(''), url: `${own}/ok` })).toMatchObject({ isUp: true });
+    });
+
+    it('refuses a redirect from an allowed URL to a private address', async () => {
+      const own = `http://localhost:${(server.address() as AddressInfo).port}`;
+      expect(await guarded.check({ ...target(''), url: `${own}/to-ip` })).toMatchObject({
+        isUp: false,
+        error: 'Blocked: 127.0.0.1 is a private address',
+      });
     });
   });
 });
