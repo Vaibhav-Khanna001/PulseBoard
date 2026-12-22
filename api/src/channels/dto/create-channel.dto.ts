@@ -26,7 +26,7 @@ export class CreateChannelDto {
   @IsIn(CHANNEL_TYPES)
   type: ChannelType;
 
-  /** The webhook URL. Write-only: responses show `targetHint` instead. */
+  /** The webhook URL, or for email the address. Write-only: responses show `targetHint`. */
   @Transform(trim)
   @IsString()
   @IsNotEmpty()

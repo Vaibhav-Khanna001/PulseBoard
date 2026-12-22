@@ -11,8 +11,9 @@ export type AlertEventGroup = (typeof ALERT_EVENT_GROUPS)[number];
 const quoted = (values: readonly string[]) => values.map((v) => `'${v}'`).join(', ');
 
 /**
- * Somewhere alerts go: a Slack, Discord or plain webhook. One channel can serve
- * many monitors, so a team sets up its Slack once and ticks it on each monitor.
+ * Somewhere alerts go: Slack, Discord, Microsoft Teams, a plain webhook or
+ * email. One channel serves many monitors, so a team sets up its Slack once and
+ * ticks it on each monitor.
  */
 @Entity('notification_channels')
 @Check('chk_channels_type', `"type" IN (${quoted(CHANNEL_TYPES)})`)
@@ -29,8 +30,8 @@ export class NotificationChannel {
   type: ChannelType;
 
   /**
-   * The webhook URL. Slack and Discord URLs embed a token, so it is write-only:
-   * responses carry a hint such as the host instead.
+   * The webhook URL, or an email address. Chat webhook URLs embed a token, so it
+   * is write-only: responses carry a hint such as the host instead.
    */
   @Column({ type: 'text' })
   @ApiHideProperty()

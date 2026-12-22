@@ -5,14 +5,14 @@ import { describeFetchError } from '../checks/checker.service.js';
 import { privateAddressOf } from '../checks/url-guard.js';
 import { alertDeliveries } from '../metrics/metrics.js';
 import { randomUUID } from 'node:crypto';
-import { buildPayload } from './alert-message.js';
+import { buildEmail, buildPayload } from './alert-message.js';
 import type { AlertEvent, ChannelType } from './alert-message.js';
 import { signatureHeader } from './signature.js';
 
 /** What a delivery needs from a notification channel. */
 export interface DeliveryTarget {
   type: ChannelType;
-  /** The webhook URL. */
+  /** The webhook URL, or the email address. */
   target: string;
   /** Plain webhooks: signs each request (X-PulseBoard-Signature). */
   signingSecret?: string | null;
@@ -54,6 +54,11 @@ export class AlertsService {
     this.blockPrivateAddresses = config.get<string>('BLOCK_PRIVATE_URLS') === 'true';
   }
 
+  /** Email channels need a Resend API key on the server. */
+  get emailEnabled(): boolean {
+    return Boolean(this.config.get<string>('RESEND_API_KEY'));
+  }
+
   /** Link to the monitor's page, when PUBLIC_URL says where PulseBoard is served. */
   linkFor(monitorId: string): string | null {
     const base = this.config.get<string>('PUBLIC_URL')?.trim();
@@ -84,6 +89,7 @@ export class AlertsService {
     event: AlertEvent,
     deliveryId: string = randomUUID(),
   ): Promise<AttemptResult> {
+    if (to.type === 'email') return this.count(await this.sendEmail(to.target, event));
     const body = JSON.stringify(buildPayload(to.type, event));
     const headers: Record<string, string> = {
       'x-pulseboard-event': event.type,
@@ -93,9 +99,26 @@ export class AlertsService {
       const now = Math.floor(Date.now() / 1000);
       headers['x-pulseboard-signature'] = signatureHeader(to.signingSecret, body, now);
     }
-    const result = await this.post(to.target, body, headers);
+    return this.count(await this.post(to.target, body, headers));
+  }
+
+  private count(result: AttemptResult): AttemptResult {
     alertDeliveries.inc({ result: result.delivered ? 'delivered' : 'failed' });
     return result;
+  }
+
+  /** Sends an alert email through Resend's HTTP API (https://resend.com/docs). */
+  private sendEmail(to: string, event: AlertEvent): Promise<AttemptResult> {
+    const key = this.config.get<string>('RESEND_API_KEY');
+    if (!key) {
+      const error = 'RESEND_API_KEY is not set';
+      return Promise.resolve({ delivered: false, statusCode: null, error, retryable: false });
+    }
+    const from =
+      this.config.get<string>('ALERT_EMAIL_FROM') || 'PulseBoard <onboarding@resend.dev>';
+    const url = this.config.get<string>('RESEND_API_URL') || 'https://api.resend.com/emails';
+    const body = JSON.stringify({ from, to: [to], ...buildEmail(event) });
+    return this.post(url, body, { authorization: `Bearer ${key}` });
   }
 
   private async post(

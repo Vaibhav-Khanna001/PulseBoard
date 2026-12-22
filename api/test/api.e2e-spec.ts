@@ -360,7 +360,7 @@ describe('REST API (HTTP end to end)', () => {
       (await request(http).post('/api/channels').send(body).expect(400)).body.message as unknown;
     const ok = { name: `${PREFIX}c`, type: 'webhook', target: 'https://hook.example/x' };
     expect(await bad({ ...ok, type: 'pager' })).toContain(
-      'type must be one of the following values: slack, discord, webhook',
+      'type must be one of the following values: slack, discord, teams, webhook, email',
     );
     expect(await bad({ ...ok, target: 'not a url' })).toEqual(['target must be an http(s) URL']);
     expect(await bad({ ...ok, type: 'slack' })).toEqual([
@@ -370,6 +370,13 @@ describe('REST API (HTTP end to end)', () => {
       'each value in events must be one of the following values: incident, degraded, slo',
     );
     expect(await bad({ ...ok, events: [] })).toContain('events must contain at least 1 elements');
+    // This test server has no RESEND_API_KEY.
+    expect(await bad({ ...ok, type: 'email', target: 'oncall@example.com' })).toEqual([
+      'Email channels need RESEND_API_KEY set on the server',
+    ]);
+    expect(await bad({ ...ok, type: 'email', target: 'oncall' })).toContain(
+      'target must be an email address',
+    );
   });
 
   it('gives a plain webhook channel a signing secret, once', async () => {

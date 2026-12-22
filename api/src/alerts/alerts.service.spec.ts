@@ -8,6 +8,7 @@ import { AlertsService } from './alerts.service.js';
 interface Received {
   path: string;
   contentType: string | undefined;
+  authorization: string | undefined;
   body: unknown;
 }
 
@@ -53,6 +54,7 @@ describe('AlertsService', () => {
         received.push({
           path: req.url ?? '',
           contentType: req.headers['content-type'],
+          authorization: req.headers.authorization,
           body: JSON.parse(raw) as unknown,
         });
         if (req.url === '/slow') return; // never answers: the client times out
@@ -94,6 +96,45 @@ describe('AlertsService', () => {
     expect(received[0].body).toMatchObject({
       event: 'incident.opened',
       text: '🔴 Payments API is down: HTTP 500',
+    });
+  });
+
+  describe('email through Resend', () => {
+    const email = { type: 'email' as const, target: 'oncall@example.com' };
+    const resend = () => ({ RESEND_API_KEY: 're_test', RESEND_API_URL: `${base}/emails` });
+
+    it('POSTs the message to the Resend API with the key', async () => {
+      const result = await makeService(resend()).deliver(email, event);
+      expect(result).toMatchObject({ delivered: true, channel: 'email', attempts: 1 });
+      expect(received[0]).toMatchObject({ path: '/emails', authorization: 'Bearer re_test' });
+      expect(received[0].body).toMatchObject({
+        from: 'PulseBoard <onboarding@resend.dev>',
+        to: ['oncall@example.com'],
+        subject: '🔴 Payments API is down: HTTP 500',
+        text: expect.stringContaining('Cause: HTTP 500') as unknown,
+      });
+    });
+
+    it('uses ALERT_EMAIL_FROM as the sender', async () => {
+      await makeService({ ...resend(), ALERT_EMAIL_FROM: 'Ops <ops@example.com>' }).deliver(
+        email,
+        event,
+      );
+      expect(received[0].body).toMatchObject({ from: 'Ops <ops@example.com>' });
+    });
+
+    it('fails without a key, and does not retry a refused message', async () => {
+      expect(await makeService().deliver(email, event)).toMatchObject({
+        delivered: false,
+        error: 'RESEND_API_KEY is not set',
+        attempts: 1,
+      });
+      answers = [422];
+      expect(await makeService(resend()).deliver(email, event)).toMatchObject({
+        delivered: false,
+        statusCode: 422,
+        attempts: 1,
+      });
     });
   });
 

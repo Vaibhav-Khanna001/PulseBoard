@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { isURL } from 'class-validator';
+import { isEmail, isURL } from 'class-validator';
 import { DataSource, In, Repository } from 'typeorm';
 import type { EntityManager } from 'typeorm';
 import type { ChannelType } from '../alerts/alert-message.js';
+import { AlertsService } from '../alerts/alerts.service.js';
 import type { ChannelDto, CreatedChannelDto } from './dto/channel.dto.js';
 import { CreateChannelDto } from './dto/create-channel.dto.js';
 import { ALERT_EVENT_GROUPS, NotificationChannel } from './notification-channel.entity.js';
@@ -18,13 +19,18 @@ const EXPECTED_HOSTS: Partial<Record<ChannelType, { hosts: string[]; example: st
   },
 };
 
-/** Where a channel points, without the secret part: the webhook's host. */
-export function targetHint(channel: Pick<NotificationChannel, 'target'>): string {
+/** Where a channel points, without the secret part: the webhook's host, or a masked address. */
+export function targetHint(channel: Pick<NotificationChannel, 'type' | 'target'>): string {
+  if (channel.type === 'email') {
+    const [user, domain] = channel.target.split('@');
+    return `${user.slice(0, 1)}•••@${domain}`;
+  }
   return new URL(channel.target).hostname;
 }
 
 /** Problems with a channel's target, as readable messages; empty when it is fine. */
 export function channelTargetErrors(type: ChannelType, target: string): string[] {
+  if (type === 'email') return isEmail(target) ? [] : ['target must be an email address'];
   if (
     !isURL(target, { require_tld: false, require_protocol: true, protocols: ['http', 'https'] })
   ) {
@@ -43,6 +49,7 @@ export class ChannelsService {
     @InjectRepository(NotificationChannel)
     private readonly channels: Repository<NotificationChannel>,
     private readonly dataSource: DataSource,
+    private readonly alerts: AlertsService,
   ) {}
 
   async list(): Promise<ChannelDto[]> {
@@ -56,6 +63,9 @@ export class ChannelsService {
 
   async create(dto: CreateChannelDto): Promise<CreatedChannelDto> {
     const errors = channelTargetErrors(dto.type, dto.target);
+    if (dto.type === 'email' && !this.alerts.emailEnabled) {
+      errors.push('Email channels need RESEND_API_KEY set on the server');
+    }
     if (errors.length > 0) throw new BadRequestException(errors);
     const channel = await this.channels.save(
       this.channels.create({

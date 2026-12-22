@@ -31,6 +31,9 @@ services:
       # Public deployments: an admin password for changes, and the SSRF guard.
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       BLOCK_PRIVATE_URLS: ${BLOCK_PRIVATE_URLS:-false}
+      # Optional: email alert channels through Resend.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
     # No published port: browsers reach the API through nginx at /api. That
     # keeps the app same-origin and lets `docker compose up --scale api=3` work.
     expose:

@@ -20,7 +20,7 @@ import {
 import { AlertsService } from '../alerts/alerts.service.js';
 import { AlertDeliveryDto } from '../alerts/dto/alert-delivery.dto.js';
 import { AdminOnly } from '../auth/admin.guard.js';
-import { ChannelsService } from './channels.service.js';
+import { ChannelsService, targetHint } from './channels.service.js';
 import { ChannelDto, CreatedChannelDto } from './dto/channel.dto.js';
 import { CreateChannelDto } from './dto/create-channel.dto.js';
 
@@ -57,7 +57,8 @@ export class ChannelsController {
 
   /**
    * Sends a test alert and waits for the result, so a team can confirm its
-   * Slack or Discord setup without waiting for an outage.
+   * setup without waiting for an outage. It names the channel and shows only
+   * its hint, never the URL's token.
    */
   @Post(':id/test')
   @HttpCode(HttpStatus.OK)
@@ -68,16 +69,11 @@ export class ChannelsController {
     const now = new Date();
     return this.alerts.deliver(channel, {
       type: 'test',
-      monitor: { id: channel.id, name: channel.name, url: targetHintUrl(channel.target) },
+      monitor: { id: channel.id, name: channel.name, url: targetHint(channel) },
       cause: null,
       startedAt: now,
       resolvedAt: null,
       link: null,
     });
   }
-}
-
-/** The test message names the channel; show only the webhook's origin, never its token. */
-function targetHintUrl(target: string): string {
-  return new URL(target).origin;
 }

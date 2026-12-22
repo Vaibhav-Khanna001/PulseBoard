@@ -1,4 +1,5 @@
 import {
+  buildEmail,
   buildPayload,
   formatDuration,
   summary,
@@ -134,5 +135,54 @@ describe('SLO burn-rate alerts', () => {
     const body = buildPayload('webhook', page);
     expect(body).toMatchObject({ event: 'slo.page', slo: page.slo });
     expect(body).not.toHaveProperty('incident');
+  });
+});
+
+describe('Microsoft Teams', () => {
+  it('sends an Adaptive Card in a message envelope, with a link button', () => {
+    const body = buildPayload('teams', opened);
+    expect(body).toMatchObject({
+      type: 'message',
+      attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive' }],
+    });
+    const card = (body.attachments as { content: Record<string, unknown> }[])[0].content;
+    expect(card).toMatchObject({
+      type: 'AdaptiveCard',
+      body: [
+        { type: 'TextBlock', text: '🔴 Payments API is down: HTTP 500', color: 'Attention' },
+        { type: 'TextBlock', text: 'https://pay.example.com/health' },
+      ],
+      actions: [{ type: 'Action.OpenUrl', url: 'https://pulse.example.com/monitors/m1' }],
+    });
+  });
+
+  it('colours recoveries green and leaves out the button without a link', () => {
+    const card = (
+      buildPayload('teams', { ...resolved, link: null }).attachments as {
+        content: Record<string, unknown>;
+      }[]
+    )[0].content;
+    expect(card.body).toEqual([expect.objectContaining({ color: 'Good' }), expect.anything()]);
+    expect(card).not.toHaveProperty('actions');
+  });
+});
+
+describe('buildEmail', () => {
+  it('puts the summary in the subject and the details in plain text', () => {
+    const { subject, text } = buildEmail(resolved);
+    expect(subject).toBe('🟢 Payments API is back up after 2m 10s');
+    expect(text.split('\n')).toEqual([
+      'Payments API is back up after 2m 10s',
+      '',
+      'Monitor: Payments API (https://pay.example.com/health)',
+      'Cause: HTTP 500',
+      'Started: 2026-01-01T10:00:00.000Z',
+      'Resolved: 2026-01-01T10:02:10.000Z',
+      '',
+      'Open in PulseBoard: https://pulse.example.com/monitors/m1',
+      '',
+      '—',
+      'Sent by PulseBoard. Change where alerts go on its Channels page.',
+    ]);
   });
 });

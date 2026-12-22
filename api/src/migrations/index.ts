@@ -8,6 +8,7 @@ import { IncidentHistoryIndex1797975976474 } from './1797975976474-IncidentHisto
 import { MaintenanceWindows1797976182183 } from './1797976182183-MaintenanceWindows.js';
 import { NotificationChannels1797977980348 } from './1797977980348-NotificationChannels.js';
 import { AlertOutbox1797978459960 } from './1797978459960-AlertOutbox.js';
+import { TeamsAndEmailChannels1797978772555 } from './1797978772555-TeamsAndEmailChannels.js';
 
 /** Every migration, oldest first. The app runs pending ones at start-up (database.config.ts). */
 export const migrations = [
@@ -21,4 +22,5 @@ export const migrations = [
   MaintenanceWindows1797976182183,
   NotificationChannels1797977980348,
   AlertOutbox1797978459960,
+  TeamsAndEmailChannels1797978772555,
 ];

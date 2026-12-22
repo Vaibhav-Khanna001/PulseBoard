@@ -3,10 +3,10 @@
  *
  * Pure functions with no I/O, so every format is unit-tested. Slack and Discord
  * reject each other's payloads, so each channel has its own type; a plain
- * webhook receives a structured JSON event it can parse.
+ * webhook receives a structured JSON event it can parse, and email is plain text.
  */
 
-export const CHANNEL_TYPES = ['slack', 'discord', 'webhook'] as const;
+export const CHANNEL_TYPES = ['slack', 'discord', 'teams', 'webhook', 'email'] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
 export type AlertEventType =
@@ -104,6 +104,27 @@ export function summary(e: AlertEvent): string {
   }
 }
 
+/** Adaptive Card text colours. */
+const TEAMS_COLOR: Record<AlertEventType, string> = {
+  'incident.opened': 'Attention',
+  'incident.resolved': 'Good',
+  'slo.page': 'Attention',
+  'slo.ticket': 'Warning',
+  'slo.recovered': 'Good',
+  test: 'Accent',
+};
+
+/** The subject and plain-text body of an alert email. */
+export function buildEmail(e: AlertEvent): { subject: string; text: string } {
+  const lines = [summary(e), '', `Monitor: ${e.monitor.name} (${e.monitor.url})`];
+  if (e.cause && !e.slo) lines.push(`Cause: ${e.cause}`);
+  lines.push(`Started: ${e.startedAt.toISOString()}`);
+  if (e.resolvedAt) lines.push(`Resolved: ${e.resolvedAt.toISOString()}`);
+  if (e.link) lines.push('', `Open in PulseBoard: ${e.link}`);
+  lines.push('', '—', 'Sent by PulseBoard. Change where alerts go on its Channels page.');
+  return { subject: `${emoji(e.type)} ${summary(e)}`, text: lines.join('\n') };
+}
+
 const emoji = (type: AlertEventType) => EMOJI[type];
 const color = (type: AlertEventType) => COLOR[type];
 
@@ -118,6 +139,37 @@ export function buildPayload(
     const lines = [`${emoji(e.type)} *${summary(e)}*`, e.monitor.url];
     if (e.link) lines.push(`<${e.link}|Open in PulseBoard>`);
     return { text: lines.join('\n') };
+  }
+
+  if (channel === 'teams') {
+    // Teams Workflows webhook: an Adaptive Card in a message envelope.
+    return {
+      type: 'message',
+      attachments: [
+        {
+          contentType: 'application/vnd.microsoft.card.adaptive',
+          contentUrl: null,
+          content: {
+            $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+            type: 'AdaptiveCard',
+            version: '1.4',
+            body: [
+              { type: 'TextBlock', text, weight: 'Bolder', wrap: true, color: TEAMS_COLOR[e.type] },
+              {
+                type: 'TextBlock',
+                text: e.monitor.url,
+                isSubtle: true,
+                wrap: true,
+                spacing: 'Small',
+              },
+            ],
+            ...(e.link
+              ? { actions: [{ type: 'Action.OpenUrl', title: 'Open in PulseBoard', url: e.link }] }
+              : {}),
+          },
+        },
+      ],
+    };
   }
 
   if (channel === 'discord') {
