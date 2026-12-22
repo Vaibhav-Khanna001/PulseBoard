@@ -19,6 +19,8 @@ import {
   MONITOR_TYPES,
 } from './monitor.types.js';
 import type { DnsRecordType, MonitorMethod, MonitorStatus, MonitorType } from './monitor.types.js';
+import { SLO_ALERT_LEVELS, SLO_LIMITS } from '../slo/slo.js';
+import type { SloAlertLevel } from '../slo/slo.js';
 
 @Entity('monitors')
 // The scheduler's queue: "active monitors whose next_check_at has passed".
@@ -41,6 +43,11 @@ import type { DnsRecordType, MonitorMethod, MonitorStatus, MonitorType } from '.
 @Check(
   'chk_monitors_degraded',
   `"degraded_threshold_ms" BETWEEN ${L.degradedThresholdMs.min} AND ${L.degradedThresholdMs.max}`,
+)
+@Check('chk_monitors_slo', `"slo_target" BETWEEN ${SLO_LIMITS.min} AND ${SLO_LIMITS.max}`)
+@Check(
+  'chk_monitors_slo_alert',
+  `"slo_alert_level" IN (${SLO_ALERT_LEVELS.map((l) => `'${l}'`).join(', ')})`,
 )
 export class Monitor {
   @PrimaryGeneratedColumn('uuid')
@@ -164,6 +171,16 @@ export class Monitor {
   @Column({ type: 'int', default: 0 })
   @ApiProperty({ type: 'integer' })
   consecutiveSlow: number;
+
+  /** Availability objective in percent over 30 days, e.g. 99.9. null: no SLO. */
+  @Column({ type: 'double precision', nullable: true })
+  @ApiProperty({ type: 'number', nullable: true, example: 99.9 })
+  sloTarget: number | null;
+
+  /** The burn-rate level last alerted on; the SLO job alerts when it changes. */
+  @Column({ type: 'varchar', length: 6, default: 'NONE' })
+  @ApiProperty({ enum: SLO_ALERT_LEVELS })
+  sloAlertLevel: SloAlertLevel;
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   nextCheckAt: Date;

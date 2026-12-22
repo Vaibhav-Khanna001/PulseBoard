@@ -5,6 +5,7 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   IsUrl,
@@ -19,6 +20,7 @@ import {
   MONITOR_TYPES,
 } from '../monitor.types.js';
 import type { DnsRecordType, MonitorMethod, MonitorType } from '../monitor.types.js';
+import { SLO_LIMITS } from '../../slo/slo.js';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -142,6 +144,14 @@ export class CreateMonitorDto {
   @Max(L.degradedThresholdMs.max)
   @ApiPropertyOptional({ type: 'integer', nullable: true })
   degradedThresholdMs?: number | null;
+
+  /** Availability objective in percent over 30 days (90–99.999). null removes the SLO. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3, allowNaN: false, allowInfinity: false })
+  @Min(SLO_LIMITS.min)
+  @Max(SLO_LIMITS.max)
+  @ApiPropertyOptional({ type: 'number', nullable: true, example: 99.9 })
+  sloTarget?: number | null;
 
   @IsOptional()
   @IsBoolean()
