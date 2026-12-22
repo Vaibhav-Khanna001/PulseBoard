@@ -25,6 +25,9 @@ export function configureApp(app: INestApplication): void {
         'incidents, uptime and latency analytics.',
     )
     .setVersion('1.0')
+    // Changes need a token from POST /api/auth/login when ADMIN_PASSWORD is set.
+    .addBearerAuth()
+    .addSecurityRequirements('bearer')
     .build();
   SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, openApi));
 }

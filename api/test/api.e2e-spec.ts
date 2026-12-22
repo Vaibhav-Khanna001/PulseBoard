@@ -36,6 +36,7 @@ describe('REST API (HTTP end to end)', () => {
     target = createServer((_req, res) => res.writeHead(200).end('ok'));
     await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
     targetUrl = `http://127.0.0.1:${(target.address() as AddressInfo).port}/`;
+    process.env.ADMIN_PASSWORD = ''; // auth off, whatever a local .env says (auth.e2e-spec covers it)
 
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication();
