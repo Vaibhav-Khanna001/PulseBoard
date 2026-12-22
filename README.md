@@ -41,6 +41,7 @@ Small teams usually learn that their site is down from a customer. Hosted monito
 
 - **HTTP monitors:** GET or HEAD requests. Each monitor has its own interval (10 s to 1 h), timeout and expected status code.
 - **Automatic incidents:** a monitor goes DOWN only after N failures in a row, so a single blip does not raise an alarm. The incident closes by itself when the endpoint recovers.
+- **Alerts:** paste a Slack or Discord incoming webhook (or any URL that accepts JSON) into a monitor, and PulseBoard posts when an incident opens and when it resolves. A **Send test alert** button checks the setup.
 - **Analytics:** uptime %, average and p95 latency, and latency over the last hour, day or week.
 - **Public status page** at `/status`: an overall health banner and an uptime bar per service. It never exposes internal URLs.
 - **Monitor controls:** pause, resume and "check now" for every monitor.
@@ -76,6 +77,7 @@ docker compose up --build
 3. Open its detail page to see the latency chart, p95 and incident history.
 4. Open `/status` in another tab. That page is what your customers would see.
 5. Add your own site with **Add monitor**.
+6. Want alerts? Edit a monitor, paste a [Slack](https://api.slack.com/messaging/webhooks) or [Discord](https://support.discord.com/hc/en-us/articles/228383668) webhook URL, and click **Send test alert**.
 
 Behind a company network and a monitor shows `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`? See [Troubleshooting](#troubleshooting).
 
@@ -89,12 +91,15 @@ flowchart LR
         API[REST controllers]
         SCH[Scheduler: tick every 5 s]
         CHK[Checker: fetch with timeout]
+        ALR[Alerts: sent after commit, retried]
     end
     API --> DB[(PostgreSQL 16)]
     SCH -->|"claim due monitors: FOR UPDATE SKIP LOCKED"| DB
     SCH --> CHK
     CHK -->|"GET / HEAD"| EXT[Monitored endpoints]
     CHK -->|"check result, status, incident"| DB
+    CHK -->|"incident opened or resolved"| ALR
+    ALR -->|"POST JSON"| HOOK[Slack, Discord or any webhook]
 ```
 
 The REST API and the scheduler run in the same NestJS process. The scheduler keeps no timer per monitor. Every 5 seconds it asks PostgreSQL which monitors are due and claims them. The schedule lives in the database, so it survives restarts, and several API replicas can run side by side.
@@ -127,6 +132,8 @@ With three replicas, every shortest gap is at least the monitor's interval, so n
 | **Job claiming with `FOR UPDATE SKIP LOCKED`** | One SQL statement picks the due monitors and moves their `next_check_at` forward. Each replica skips rows that another replica has locked. The app can scale out without Redis or a queue, and no monitor is checked twice. An integration test runs eight concurrent claims over 200 due monitors and fails if any monitor is handed out twice. |
 | **Flap-resistant incident state machine** | Status changes are computed by a pure, unit-tested function. A monitor has to fail `failure_threshold` times in a row before it goes DOWN. |
 | **Invariants enforced by the database** | A unique partial index (`WHERE resolved_at IS NULL`) makes two open incidents for the same monitor impossible. Each check result, status change and incident is written in one transaction while the monitor row is locked; a test fires ten failing checks at once and expects exactly one incident. CHECK constraints reject out-of-range settings even if a code path skips validation. |
+| **Alerts sent only after commit** | An alert is queued only once the transaction that opened or resolved the incident has committed, so it never announces a change that was rolled back. Delivery runs in the background with a 5 s timeout and three attempts with backoff for network errors, 429 and 5xx; other 4xx answers fail fast. Shutdown waits for alerts still in flight. With several replicas, only the one that recorded the change sends the alert. |
+| **Write-only secrets** | Slack and Discord webhook URLs contain a token, so the API never returns them. Responses say only where alerts go (`alertChannel: "slack"`), and the edit form keeps the saved URL unless a new one is pasted. A test checks that the URL appears in no response. |
 | **No locks held during network calls** | The HTTP check runs first. The short transaction that records it starts only after the check finishes, so a slow endpoint never holds a database lock. |
 | **Analytics in SQL** | The SQL queries compute the stats instead of JavaScript: p95 with `percentile_cont`, uptime with `count(*) FILTER (...)`, time buckets with `date_bin`, and the last N checks per monitor with a `LATERAL` join. A `(monitor_id, checked_at)` index backs all of them. |
 | **Isolated, bounded checks** | Each check has its own timeout (`AbortSignal.timeout`) and runs in the background, up to 200 at once per replica, and the same monitor is never checked twice at the same time. A slow or dead endpoint never delays the others. |
@@ -136,6 +143,7 @@ With three replicas, every shortest gap is at least the monitor's interval, so n
 | **Small public bundle** | The detail page, the only one with charts, is lazy-loaded. The dashboard and public status page download 100 kB of gzipped JavaScript instead of 218 kB. |
 | **Safe public surface** | `/status` returns only the monitors marked public, and never their URLs. |
 | **Typed end to end** | TypeScript `strict` in both apps, with no `any`. The OpenAPI document is generated from the DTOs, and whole numbers are typed as integers. |
+| **CI on every push** | GitHub Actions runs lint, type checks, builds and all 115 tests (the integration tests against a PostgreSQL 16 service container), then builds both Docker images, starts the whole stack and smoke-tests it through nginx. |
 
 ## Tech stack
 
@@ -145,7 +153,7 @@ With three replicas, every shortest gap is at least the monitor's interval, so n
 | Backend | NestJS 12 (ESM), TypeORM, @nestjs/schedule, class-validator, Swagger |
 | Database | PostgreSQL 16 |
 | Infrastructure | Docker, Docker Compose, Nginx |
-| Quality | Vitest, Supertest, oxlint (type-aware), TypeScript strict |
+| Quality | Vitest, Supertest, oxlint (type-aware), TypeScript strict, GitHub Actions |
 
 ## Data model
 
@@ -169,6 +177,7 @@ erDiagram
         timestamptz next_check_at
         timestamptz last_checked_at
         int last_response_time_ms
+        text webhook_url
     }
     CHECK_RESULTS {
         bigint id PK
@@ -195,15 +204,15 @@ Indexes:
 
 ## Testing
 
-76 automated tests. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks.
+115 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks.
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| Unit (`npm test`) | 42 | The incident state machine; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; request validation; overall status. |
+| Unit (`npm test`) | 76 | The incident state machine; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord and plain webhooks; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
 | Job claiming | 3 | Eight concurrent claimers over 200 due monitors never receive the same monitor. Paused and not-yet-due monitors are skipped. |
-| Check recording | 4 | A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. |
+| Check recording | 7 | A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. One alert is sent when the incident opens and one when it resolves, none without a webhook, and an unreachable webhook never affects the recorded check. |
 | Stats SQL | 12 | Exact uptime, average and p95 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. |
-| HTTP end to end | 15 | The whole app over HTTP: health, validation messages, 400 and 404 handling, pause and resume, "check now", the status page never leaking URLs, cascade delete and the OpenAPI document. |
+| HTTP end to end | 17 | The whole app over HTTP: health, validation messages, 400 and 404 handling, pause and resume, "check now", webhook URLs never returned, test alerts, the status page never leaking URLs, cascade delete and the OpenAPI document. |
 
 ```bash
 docker compose up -d db                   # PostgreSQL on localhost:5433
@@ -225,6 +234,7 @@ All routes are under `/api`. Full interactive docs are at `/api/docs`, and the O
 | PATCH | `/monitors/:id` | Update a monitor; `isActive` pauses or resumes it |
 | DELETE | `/monitors/:id` | Delete a monitor with its history |
 | POST | `/monitors/:id/check` | Run a check now |
+| POST | `/monitors/:id/alerts/test` | Send a test alert to the monitor's webhook and report the delivery |
 | GET | `/monitors/:id/stats?range=1h\|24h\|7d` | Uptime %, average and p95 latency, time series |
 | GET | `/monitors/:id/checks?limit=50` | Recent check results |
 | GET | `/monitors/:id/incidents` | Incident history with durations |
@@ -235,8 +245,11 @@ Example:
 ```bash
 curl -X POST http://localhost:8080/api/monitors \
   -H 'content-type: application/json' \
-  -d '{"name":"My API","url":"https://example.com/health","intervalSeconds":30}'
+  -d '{"name":"My API","url":"https://example.com/health","intervalSeconds":30,
+       "webhookUrl":"https://hooks.slack.com/services/..."}'
 ```
+
+`webhookUrl` is optional and write-only: responses show `alertChannel` (`slack`, `discord`, `webhook` or `null`) instead. Send `null` to turn alerts off.
 
 ## Local development
 
@@ -261,6 +274,7 @@ The dev servers and the full Docker stack can run at the same time: in Docker th
 | `DB_SYNC` | `true` | Sync the schema from the entities (development) |
 | `DEMO_MODE` | `true` | Seeds demo monitors and enables the `/api/demo/*` endpoints |
 | `WEB_PORT` | `8080` | Host port for the Docker stack (nginx) |
+| `PUBLIC_URL` | unset | Where PulseBoard is served, e.g. `https://status.example.com`. Alerts then link to the monitor's page |
 
 ## Troubleshooting
 
@@ -286,6 +300,7 @@ The dev servers and the full Docker stack can run at the same time: in Docker th
 
 ```
 PulseBoard/
+├── .github/workflows/      CI: lint, tests, Docker build and smoke test
 ├── docker-compose.yml      db, api and web, with health checks
 ├── docs/                   screenshots
 ├── api/                    NestJS: REST API and check scheduler
@@ -294,6 +309,7 @@ PulseBoard/
 │   │   ├── main.ts         bootstrap; app.setup.ts holds the shared HTTP setup
 │   │   ├── monitors/       entity, DTOs, CRUD, job claiming
 │   │   ├── checks/         checker, scheduler, incident state machine
+│   │   ├── alerts/         webhook formats (Slack, Discord, JSON) and delivery
 │   │   ├── incidents/
 │   │   ├── stats/          SQL analytics and the public status endpoint
 │   │   ├── demo/           demo endpoints and seed data
@@ -316,13 +332,13 @@ These choices were deliberate, to keep the first version small:
 - **Schema sync instead of migrations.** TypeORM `synchronize` keeps the first version simple. Production would run versioned migrations with `DB_SYNC=false`.
 - **No authentication.** PulseBoard assumes a single team self-hosting it on a private network. JWT auth on write routes is planned, and `/status` stays public.
 - **Check history grows without limit.** That is fine for a demo. Production would roll up old checks or partition `check_results` by month.
-- **SSRF.** The server fetches URLs that users supply. A multi-tenant deployment would have to block private and loopback addresses. Demo mode needs `localhost`, so it allows them.
+- **SSRF.** The server fetches URLs that users supply, both monitors and alert webhooks. A multi-tenant deployment would have to block private and loopback addresses. Demo mode needs `localhost`, so it allows them.
+- **Alerts are delivered in-process.** Retries cover transient failures, but an alert still in flight when the process crashes is lost. A transactional outbox table would make delivery durable.
 - **Scheduler in the API process.** This is fine at this scale, and replicas already share the work safely. Claiming happens in SQL, so moving it to a separate worker is a deployment change, not a rewrite.
 
 **Roadmap:**
-- Slack/Discord webhook alerts
 - Migrations
-- GitHub Actions CI
+- Durable alert delivery (outbox)
 - Live updates over SSE
 - Data retention
 - SSRF guard
