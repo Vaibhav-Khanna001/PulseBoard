@@ -9,6 +9,7 @@ import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource, Like } from 'typeorm';
+import { AlertsService } from '../src/alerts/alerts.service.js';
 import { CheckRunnerService } from '../src/checks/check-runner.service.js';
 import { CheckResult } from '../src/checks/check-result.entity.js';
 import { ChecksModule } from '../src/checks/checks.module.js';
@@ -26,6 +27,10 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
   let server: Server;
   let url: string;
   let nextStatus = 200; // what the fake endpoint answers next
+  let alerts: AlertsService;
+  let hookServer: Server;
+  let hookUrl: string;
+  let received: Record<string, unknown>[]; // alert bodies the fake webhook got
 
   beforeAll(async () => {
     server = createServer((_req, res) => res.writeHead(nextStatus).end());
@@ -42,6 +47,22 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
     }).compile();
     runner = moduleRef.get(CheckRunnerService);
     dataSource = moduleRef.get(DataSource);
+    alerts = moduleRef.get(AlertsService);
+
+    hookServer = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (chunk: Buffer) => (raw += chunk.toString()));
+      req.on('end', () => {
+        received.push(JSON.parse(raw) as Record<string, unknown>);
+        res.writeHead(204).end();
+      });
+    });
+    await new Promise<void>((resolve) => hookServer.listen(0, '127.0.0.1', resolve));
+    hookUrl = `http://127.0.0.1:${(hookServer.address() as AddressInfo).port}/hook`;
+  });
+
+  beforeEach(() => {
+    received = [];
   });
 
   afterEach(async () => {
@@ -52,6 +73,8 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
     await moduleRef.close();
     server.closeAllConnections();
     server.close();
+    hookServer.closeAllConnections();
+    hookServer.close();
   });
 
   const createMonitor = (overrides: Partial<Monitor> = {}) =>
@@ -115,6 +138,65 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
 
     expect(await incidents(m.id)).toHaveLength(1);
     expect(await reload(m.id)).toMatchObject({ status: 'DOWN', consecutiveFailures: 10 });
+  });
+
+  it('sends an alert when an incident opens and when it resolves', async () => {
+    const m = await createMonitor({ webhookUrl: hookUrl });
+
+    nextStatus = 500;
+    await runner.runAndRecord(m.id); // under threshold: no alert
+    await alerts.drain();
+    expect(received).toHaveLength(0);
+
+    await runner.runAndRecord(m.id); // DOWN: incident opens
+    await runner.runAndRecord(m.id); // still DOWN: no second alert
+    await alerts.drain();
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      event: 'incident.opened',
+      monitor: { id: m.id, name: m.name, url },
+      incident: { cause: 'HTTP 500', resolvedAt: null, durationSeconds: null },
+    });
+
+    nextStatus = 200;
+    await runner.runAndRecord(m.id); // recovery
+    await runner.runAndRecord(m.id); // still UP: no alert
+    await alerts.drain();
+    expect(received).toHaveLength(2);
+    const [incident] = await incidents(m.id);
+    expect(received[1]).toMatchObject({
+      event: 'incident.resolved',
+      incident: {
+        cause: 'HTTP 500',
+        startedAt: incident.startedAt.toISOString(),
+        resolvedAt: incident.resolvedAt?.toISOString(),
+        durationSeconds: expect.any(Number),
+      },
+    });
+  });
+
+  it('sends no alert for a monitor without a webhook', async () => {
+    const m = await createMonitor({ failureThreshold: 1 });
+    nextStatus = 500;
+    await runner.runAndRecord(m.id);
+    await alerts.drain();
+
+    expect(await incidents(m.id)).toHaveLength(1);
+    expect(received).toHaveLength(0);
+  });
+
+  it('still records the check when the webhook is unreachable', async () => {
+    alerts.retryDelaysMs = [10, 10];
+    const unreachable = 'http://127.0.0.1:59999/hook';
+    const m = await createMonitor({ failureThreshold: 1, webhookUrl: unreachable });
+    nextStatus = 500;
+
+    const check = await runner.runAndRecord(m.id);
+    await alerts.drain();
+
+    expect(check).toMatchObject({ isUp: false, statusCode: 500 });
+    expect(await reload(m.id)).toMatchObject({ status: 'DOWN' });
+    expect(await incidents(m.id)).toHaveLength(1);
   });
 
   it('returns null for a monitor that no longer exists', async () => {
