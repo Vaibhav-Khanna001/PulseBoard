@@ -75,6 +75,9 @@ export class DailyUptimeDto {
 export class StatusPageMonitorDto {
   id: string;
   name: string;
+  /** The status page shows one section per group; null: the ungrouped section, listed last. */
+  @ApiProperty({ type: 'string', nullable: true })
+  groupName: string | null;
   @ApiProperty({ enum: MONITOR_STATUSES })
   status: MonitorStatus;
   /** Share of successful checks in the last 24 hours, 0–100; null before the first check. */
@@ -96,6 +99,6 @@ export class StatusPageDto {
   @ApiProperty({ enum: OVERALL_STATUSES })
   overall: OverallStatus;
   updatedAt: Date;
-  /** Public monitors that are not paused. URLs are never included. */
+  /** Public monitors that are not paused, by group then name. URLs are never included. */
   monitors: StatusPageMonitorDto[];
 }

@@ -317,9 +317,25 @@ describe('StatsService (PostgreSQL)', () => {
 
       expect(page.monitors.map((m) => m.id)).toEqual([shown.id]);
       expect(Object.keys(page.monitors[0]).sort()).toEqual(
-        ['days', 'id', 'name', 'recent', 'status', 'uptime24h', 'uptime90d'].sort(),
+        ['days', 'groupName', 'id', 'name', 'recent', 'status', 'uptime24h', 'uptime90d'].sort(),
       );
       expect(JSON.stringify(page)).not.toContain('example.com');
+    });
+
+    it('lists monitors by group, then name, with ungrouped ones last', async () => {
+      const loose = await createMonitor('a-loose');
+      const web2 = await createMonitor('z-web', { groupName: 'Web' });
+      const api = await createMonitor('m-api', { groupName: 'API' });
+      const web1 = await createMonitor('b-web', { groupName: 'Web' });
+
+      const page = await statusOf([loose.id, web2.id, api.id, web1.id]);
+
+      expect(page.monitors.map((m) => [m.groupName, m.id])).toEqual([
+        ['API', api.id],
+        ['Web', web1.id],
+        ['Web', web2.id],
+        [null, loose.id],
+      ]);
     });
 
     it.each<[MonitorStatus[], string]>([

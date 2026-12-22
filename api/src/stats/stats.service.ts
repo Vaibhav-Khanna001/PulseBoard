@@ -249,13 +249,17 @@ export class StatsService {
    * Never includes monitor URLs, which may point at internal hosts.
    */
   async statusPage(): Promise<StatusPageDto> {
-    const monitors: { id: string; name: string; status: MonitorStatus }[] =
-      await this.dataSource.query(
-        `SELECT id, name, status
-           FROM monitors
-          WHERE is_public AND is_active
-          ORDER BY name`,
-      );
+    const monitors: {
+      id: string;
+      name: string;
+      groupName: string | null;
+      status: MonitorStatus;
+    }[] = await this.dataSource.query(
+      `SELECT id, name, group_name AS "groupName", status
+         FROM monitors
+        WHERE is_public AND is_active
+        ORDER BY group_name NULLS LAST, name`,
+    );
     const ids = monitors.map((m) => m.id);
     const [uptime, recent, daily] = await Promise.all([
       this.uptime24h(ids),
