@@ -44,10 +44,11 @@ Small teams usually learn that their site is down from a customer. Hosted monito
 - **Groups:** monitors are organised into named sections on the dashboard.
 - **Automatic incidents:** a monitor goes DOWN only after N failures in a row, so a single blip does not raise an alarm. The incident closes by itself when the endpoint recovers.
 - **Alerts:** paste a Slack or Discord incoming webhook (or any URL that accepts JSON) into a monitor, and PulseBoard posts when an incident opens and when it resolves. A **Send test alert** button checks the setup.
-- **Analytics:** uptime %, average and p95 latency, and latency over the last hour, day or week.
-- **Public status page** at `/status`: an overall health banner and an uptime bar per service. It never exposes internal URLs.
+- **Analytics:** uptime %, average and p95 latency, and latency over the last hour, day, week, 30 days or 90 days.
+- **Public status page** at `/status`: an overall health banner and 90 days of daily uptime per service. It never exposes internal URLs.
+- **Status badges:** SVG badges for a README or wiki (`status` or `uptime 30d | 99.95%`), with ready-to-paste Markdown on each public monitor's page.
 - **Monitor controls:** pause, resume and "check now" for every monitor.
-- **Safe to run in public:** an optional admin password protects every change while anyone can browse, private and internal addresses are refused, and check history older than 30 days is deleted.
+- **Safe to run in public:** an optional admin password protects every change while anyone can browse, private and internal addresses are refused, and raw checks are kept for 7 days (hourly roll-ups keep 100 days of history).
 - **Demo mode:** seeds 21 monitors in three groups, covering every check type: real services (GitHub, npm, PyPI, Cloudflare, public DNS resolvers, certificates) plus a simulated platform with flaky, slow and failing services and a heartbeat job that misses a run every 30 minutes.
 - **API docs:** generated with Swagger at `/api/docs`.
 
@@ -140,6 +141,7 @@ With three replicas, every shortest gap is at least the monitor's interval, so n
 | **Check types behind one interface** | Every check type is a small probe class implementing one `Probe` interface (strategy pattern), and the checker picks one by the monitor's type. A probe never throws: every failure becomes a readable error such as `Certificate expires in 10 days (under 14)` or `status.indicator is "minor", expected "none"`. Type-specific settings are validated against the monitor as it will be after the change, so a PATCH cannot leave a TCP monitor with an HTTP URL. Response bodies are read up to 1 MB at most. |
 | **Heartbeats for jobs that run on their own** | A heartbeat monitor gets a random 192-bit token. The job calls `/api/heartbeat/:token`; if no ping arrives within the interval plus a 30 s grace period, the monitor goes DOWN. The token is a secret: it never appears in monitor responses and only an admin can read it. |
 | **No locks held during network calls** | The HTTP check runs first. The short transaction that records it starts only after the check finishes, so a slow endpoint never holds a database lock. |
+| **Hourly roll-ups with latency histograms** | A job folds raw checks into one row per monitor per hour: counts, a latency sum, and a 24-bucket latency histogram. Sums and counts add up exactly across hours, so 30- and 90-day uptime and averages are exact; p95 is interpolated from the summed histograms, the way Prometheus's `histogram_quantile` does, and lands within 1–2 % of the exact value. The job is an idempotent upsert that recomputes the newest hour, runs on one replica at a time through `pg_try_advisory_xact_lock`, and raw checks are deleted only once their hour is final, so a failed run never loses history. |
 | **Analytics in SQL** | The SQL queries compute the stats instead of JavaScript: p95 with `percentile_cont`, uptime with `count(*) FILTER (...)`, time buckets with `date_bin`, and the last N checks per monitor with a `LATERAL` join. A `(monitor_id, checked_at)` index backs all of them. |
 | **Isolated, bounded checks** | Each check has its own timeout (`AbortSignal.timeout`) and runs in the background, up to 200 at once per replica, and the same monitor is never checked twice at the same time. A slow or dead endpoint never delays the others. |
 | **Horizontal scaling, verified** | Three API replicas run side by side with no coordinator: no monitor is checked twice, and the demo seed runs once under `pg_advisory_xact_lock`. See [Scaling out](#scaling-out). |
@@ -171,6 +173,7 @@ With three replicas, every shortest gap is at least the monitor's interval, so n
 erDiagram
     MONITORS ||--o{ CHECK_RESULTS : records
     MONITORS ||--o{ INCIDENTS : opens
+    MONITORS ||--o{ CHECK_ROLLUPS_HOURLY : "summarised in"
     MONITORS {
         uuid id PK
         varchar name
@@ -216,29 +219,39 @@ erDiagram
         timestamptz resolved_at
         text cause
     }
+    CHECK_ROLLUPS_HOURLY {
+        uuid monitor_id PK
+        timestamptz hour PK
+        int checks
+        int up_checks
+        bigint latency_sum_ms
+        int latency_count
+        int_array latency_histogram
+    }
 ```
 
 Indexes:
 - `monitors (next_check_at) WHERE is_active` serves the scheduler's due-monitor query.
 - `check_results (monitor_id, checked_at)` serves every stats query.
+- The primary key `check_rollups_hourly (monitor_id, hour)` serves the 30- and 90-day stats and the status page's daily bars.
 - `UNIQUE incidents (monitor_id) WHERE resolved_at IS NULL` allows at most one open incident per monitor.
 
 ## Testing
 
-209 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
+231 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| Unit (`npm test`) | 135 | The incident state machine; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord and plain webhooks; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
+| Unit (`npm test`) | 148 | The incident state machine; histogram percentiles; badge rendering and escaping; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord and plain webhooks; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
 | Job claiming | 3 | Eight concurrent claimers over 200 due monitors never receive the same monitor. Paused and not-yet-due monitors are skipped. |
 | Check recording | 8 | TCP and heartbeat monitors recorded end to end. A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. One alert is sent when the incident opens and one when it resolves, none without a webhook, and an unreachable webhook never affects the recorded check. |
-| Stats SQL | 12 | Exact uptime, average and p95 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. |
+| Stats SQL | 15 | Exact uptime, average and p95 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. 30- and 90-day stats from roll-ups match the raw numbers, and the status page gets exactly 90 UTC days per monitor. |
 | Admin auth | 6 | With a password set, reads stay public, changes without a valid token get 401, and a token from login allows create, update and delete. A heartbeat's token needs an admin to read, while the ping itself needs none. |
 | Demo seed | 1 | The catalog is added to an older database by name, without duplicating or touching existing monitors. |
-| Retention | 1 | Check results older than 30 days are deleted and newer ones kept. |
-| HTTP end to end | 29 | The whole app over HTTP: health, request IDs, creating each check type and rejecting bad settings per type, heartbeat pings, validation messages, 400 and 404 handling, pause and resume, "check now", webhook URLs never returned, test alerts, the status page never leaking URLs, cascade delete, Prometheus metrics without names or URLs, and the OpenAPI document. |
+| Roll-ups and retention | 4 | Hourly sums and histograms are exact, a second run changes nothing, raw checks survive until their hour is rolled up and then go after 7 days, and roll-ups go after 100 days. |
+| HTTP end to end | 30 | The whole app over HTTP: embeddable SVG badges for public monitors only, health, request IDs, creating each check type and rejecting bad settings per type, heartbeat pings, validation messages, 400 and 404 handling, pause and resume, "check now", webhook URLs never returned, test alerts, the status page never leaking URLs, cascade delete, Prometheus metrics without names or URLs, and the OpenAPI document. |
 | Rate limits and headers | 3 | A client over the limit gets 429 while other clients are unaffected, the health check is never limited, and security headers are sent. |
-| Browser (Playwright) | 11 | In Chromium at desktop and phone sizes, against the Docker stack: the read-only dashboard, detail page and chart, the status page's privacy, a wrong password, an admin creating, opening and deleting a monitor, and a heartbeat monitor that turns UP when its ping URL is called. |
+| Browser (Playwright) | 13 | In Chromium at desktop and phone sizes, against the Docker stack: the read-only dashboard, detail page and chart, the 90-day range and a badge that loads, the status page's privacy and its 90 daily segments, a wrong password, an admin creating, opening and deleting a monitor, and a heartbeat monitor that turns UP when its ping URL is called. |
 
 ```bash
 docker compose up -d db                   # PostgreSQL on localhost:5433
@@ -267,10 +280,12 @@ All routes are under `/api`. Full interactive docs are at `/api/docs`, and the O
 | POST | `/monitors/:id/alerts/test` | Send a test alert to the monitor's webhook and report the delivery |
 | GET | `/monitors/:id/heartbeat` | A heartbeat monitor's ping path (admin only) |
 | GET or POST | `/heartbeat/:token` | Ping from a job: records a heartbeat, no login needed |
-| GET | `/monitors/:id/stats?range=1h\|24h\|7d` | Uptime %, average and p95 latency, time series |
+| GET | `/monitors/:id/stats?range=1h\|24h\|7d\|30d\|90d` | Uptime %, average and p95 latency, time series |
 | GET | `/monitors/:id/checks?limit=50` | Recent check results |
 | GET | `/monitors/:id/incidents` | Incident history with durations |
-| GET | `/status` | Public status page data |
+| GET | `/status` | Public status page data, with 90 days of daily uptime per service |
+| GET | `/badges/:id/status.svg` | SVG status badge for a public monitor |
+| GET | `/badges/:id/uptime.svg?range=30d` | SVG uptime badge over any stats range |
 
 Example:
 
@@ -368,7 +383,7 @@ PulseBoard/
 │   │   │   └── probes/     one class per check type: HTTP, TCP, DNS, TLS, heartbeat
 │   │   ├── alerts/         webhook formats (Slack, Discord, JSON) and delivery
 │   │   ├── incidents/
-│   │   ├── stats/          SQL analytics and the public status endpoint
+│   │   ├── stats/          SQL analytics, hourly roll-ups, status page and badges
 │   │   ├── demo/           demo endpoints and seed data
 │   │   └── health/
 │   └── test/               integration and HTTP end-to-end tests (PostgreSQL)
@@ -388,7 +403,9 @@ These choices were deliberate, to keep the first version small:
 
 - **Polling, not push.** The UI refreshes every 10 s through TanStack Query, which is simple and cache-friendly. Server-Sent Events are the next step.
 - **One admin, not user accounts.** A single password protects changes, which suits one team. The login lockout counts failures for the whole server rather than per client, so an attack also locks the admin out for 15 minutes.
-- **Raw checks are kept for 30 days, then deleted.** Long-term trends would need hourly roll-ups, or `check_results` partitioned by month.
+- **Raw checks are kept for 7 days; hourly roll-ups for 100.** Beyond that, `check_results` partitioned by month would make retention a `DROP PARTITION` instead of a `DELETE`.
+- **Long-range p95 is an estimate.** It is interpolated from 24 histogram buckets: within 1–2 % once a window holds a hundred or more checks, but about 10 % off with only a dozen, when p95 rests on one or two samples.
+- **Status page days are UTC days** and lag the live status by up to 10 minutes, the roll-up interval. The banner and each service's status are live.
 - **The SSRF guard checks addresses before connecting.** A DNS server that answers differently a moment later (DNS rebinding) could get past it; pinning the checked address in the HTTP client would close that gap. Off by default, because self-hosters often monitor services on their own network.
 - **Alerts are delivered in-process.** Retries cover transient failures, but an alert still in flight when the process crashes is lost. A transactional outbox table would make delivery durable.
 - **DNS checks skip the private-address rule.** They make no connection to the answer, so there is nothing to protect; the record itself is only compared.
@@ -400,7 +417,6 @@ These choices were deliberate, to keep the first version small:
 - Durable alert delivery (outbox)
 - Live updates over SSE
 - Per-user accounts and roles
-- Hourly roll-ups for long-term history
 
 ## License
 
