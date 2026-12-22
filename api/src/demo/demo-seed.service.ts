@@ -15,7 +15,7 @@ const SEED_LOCK_KEY = 70_412_026;
  * services too. Monitors added by hand are never touched.
  */
 /** Catalog settings that existing demo monitors get when they have none. */
-const BACKFILLED_SETTINGS = ['groupName', 'degradedThresholdMs'] as const;
+const BACKFILLED_SETTINGS = ['groupName', 'degradedThresholdMs', 'sloTarget'] as const;
 
 @Injectable()
 export class DemoSeedService implements OnApplicationBootstrap {

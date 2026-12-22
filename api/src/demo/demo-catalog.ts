@@ -16,14 +16,28 @@ export function demoCatalog(self: string): DemoMonitor[] {
   const internet = 'Internet infrastructure';
   return [
     // Simulated services
-    { name: 'Auth API (demo)', groupName: acme, url: `${self}/auth`, intervalSeconds: 30 },
-    { name: 'Payments API (demo)', groupName: acme, url: `${self}/flaky`, intervalSeconds: 10 },
+    // SLOs: Auth meets its target, Payments (30 % errors) burns through its budget.
+    {
+      name: 'Auth API (demo)',
+      groupName: acme,
+      url: `${self}/auth`,
+      intervalSeconds: 30,
+      sloTarget: 99.9,
+    },
+    {
+      name: 'Payments API (demo)',
+      groupName: acme,
+      url: `${self}/flaky`,
+      intervalSeconds: 10,
+      sloTarget: 99,
+    },
     {
       name: 'Search API (demo)',
       groupName: acme,
       url: `${self}/search`,
       intervalSeconds: 30,
       degradedThresholdMs: 1000,
+      sloTarget: 99.5,
     },
     {
       name: 'Inventory service (demo)',
@@ -44,7 +58,13 @@ export function demoCatalog(self: string): DemoMonitor[] {
     },
 
     // Real developer services
-    { name: 'GitHub', groupName: devtools, url: 'https://github.com', intervalSeconds: 60 },
+    {
+      name: 'GitHub',
+      groupName: devtools,
+      url: 'https://github.com',
+      intervalSeconds: 60,
+      sloTarget: 99.9,
+    },
     {
       name: 'GitHub status',
       groupName: devtools,

@@ -48,6 +48,7 @@ describe('DemoSeedService (PostgreSQL)', () => {
     expect(await repo.countBy({ name: 'GitHub' })).toBe(1);
     expect(await repo.findOneByOrFail({ name: 'GitHub' })).toMatchObject({
       groupName: 'Developer tools',
+      sloTarget: 99.9,
     });
     expect(await repo.findOneByOrFail({ name: 'Search API (demo)' })).toMatchObject({
       degradedThresholdMs: 1000,
