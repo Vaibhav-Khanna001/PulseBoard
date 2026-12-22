@@ -36,7 +36,7 @@ services:
       # If Render gives the API a different URL (the name was taken), change it here.
       - type: rewrite
         source: /api/*
-        destination: https://pulseboard-api.onrender.com/api/*
+        destination: https://pulseboard-api-utrq.onrender.com/api/*
       - type: rewrite
         source: /*
         destination: /index.html
