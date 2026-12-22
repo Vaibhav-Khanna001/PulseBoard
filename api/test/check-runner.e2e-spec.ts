@@ -109,6 +109,21 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
     });
   });
 
+  it('records checks of other monitor types through the same path', async () => {
+    const port = (server.address() as AddressInfo).port;
+    const tcp = await createMonitor({ type: 'TCP', url: `127.0.0.1:${port}` });
+    expect(await runner.runAndRecord(tcp.id)).toMatchObject({ isUp: true, statusCode: null });
+    expect(await reload(tcp.id)).toMatchObject({ status: 'UP' });
+
+    const beat = await createMonitor({ type: 'HEARTBEAT', url: '', failureThreshold: 1 });
+    expect(await runner.runAndRecord(beat.id)).toMatchObject({
+      isUp: false,
+      error: 'No heartbeat received yet',
+    });
+    expect(await reload(beat.id)).toMatchObject({ status: 'DOWN' });
+    expect(await incidents(beat.id)).toHaveLength(1);
+  });
+
   it('opens one incident after the threshold and resolves it on recovery', async () => {
     const m = await createMonitor();
     nextStatus = 500;

@@ -51,7 +51,8 @@ export class CheckRunnerService {
       if (!locked) return null;
       let alert: AlertEvent | null = null;
 
-      const check = await em.save(em.create(CheckResult, { monitorId, ...outcome }));
+      const { certExpiresAt, ...result } = outcome;
+      const check = await em.save(em.create(CheckResult, { monitorId, ...result }));
       const next = evaluateTransition(locked, outcome.isUp);
 
       await em.update(Monitor, monitorId, {
@@ -59,6 +60,8 @@ export class CheckRunnerService {
         consecutiveFailures: next.consecutiveFailures,
         lastCheckedAt: check.checkedAt,
         lastResponseTimeMs: outcome.responseTimeMs,
+        // TLS checks report the certificate's expiry, shown on the monitor's page.
+        ...(certExpiresAt && { certExpiresAt }),
       });
 
       if (next.incident === 'OPEN') {
