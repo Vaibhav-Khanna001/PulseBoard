@@ -4,7 +4,7 @@
  * exactly, so an estimate that is a little off only squeezes or spreads it.
  */
 export function renderBadge(label: string, message: string, color: string): string {
-  const width = (text: string) => Math.round(text.length * 6.5) + 12;
+  const width = (text: string) => Math.round(text.length * 7) + 12;
   const lw = width(label);
   const mw = width(message);
   const total = lw + mw;
