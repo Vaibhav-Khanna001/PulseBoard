@@ -8,7 +8,11 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { ApiProperty } from '@nestjs/swagger';
-import { MONITOR_LIMITS as L, MONITOR_METHODS, MONITOR_STATUSES } from './monitor.types.js';
+import {
+  MONITOR_LIMITS as L,
+  MONITOR_METHODS,
+  MONITOR_STATUSES,
+} from './monitor.types.js';
 import type { MonitorMethod, MonitorStatus } from './monitor.types.js';
 
 @Entity('monitors')
@@ -16,9 +20,18 @@ import type { MonitorMethod, MonitorStatus } from './monitor.types.js';
 @Index('idx_monitors_due', ['nextCheckAt'], { where: '"is_active" = true' })
 // Defence in depth: the database rejects bad values even if a code path skips DTO validation.
 @Check('chk_monitors_method', `"method" IN ('GET', 'HEAD')`)
-@Check('chk_monitors_interval', `"interval_seconds" BETWEEN ${L.intervalSeconds.min} AND ${L.intervalSeconds.max}`)
-@Check('chk_monitors_timeout', `"timeout_ms" BETWEEN ${L.timeoutMs.min} AND ${L.timeoutMs.max}`)
-@Check('chk_monitors_threshold', `"failure_threshold" BETWEEN ${L.failureThreshold.min} AND ${L.failureThreshold.max}`)
+@Check(
+  'chk_monitors_interval',
+  `"interval_seconds" BETWEEN ${L.intervalSeconds.min} AND ${L.intervalSeconds.max}`,
+)
+@Check(
+  'chk_monitors_timeout',
+  `"timeout_ms" BETWEEN ${L.timeoutMs.min} AND ${L.timeoutMs.max}`,
+)
+@Check(
+  'chk_monitors_threshold',
+  `"failure_threshold" BETWEEN ${L.failureThreshold.min} AND ${L.failureThreshold.max}`,
+)
 export class Monitor {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -34,17 +47,21 @@ export class Monitor {
   method: MonitorMethod;
 
   @Column({ type: 'int', default: L.intervalSeconds.default })
+  @ApiProperty({ type: 'integer' })
   intervalSeconds: number;
 
   @Column({ type: 'int', default: L.timeoutMs.default })
+  @ApiProperty({ type: 'integer' })
   timeoutMs: number;
 
   /** null: any status below 400 counts as up. */
   @Column({ type: 'int', nullable: true })
+  @ApiProperty({ type: 'integer', nullable: true })
   expectedStatus: number | null;
 
   /** Consecutive failed checks before the monitor is marked DOWN. */
   @Column({ type: 'int', default: L.failureThreshold.default })
+  @ApiProperty({ type: 'integer' })
   failureThreshold: number;
 
   /** false: paused. */
@@ -56,10 +73,16 @@ export class Monitor {
   isPublic: boolean;
 
   @ApiProperty({ enum: MONITOR_STATUSES })
-  @Column({ type: 'enum', enum: MONITOR_STATUSES, enumName: 'monitor_status', default: 'PENDING' })
+  @Column({
+    type: 'enum',
+    enum: MONITOR_STATUSES,
+    enumName: 'monitor_status',
+    default: 'PENDING',
+  })
   status: MonitorStatus;
 
   @Column({ type: 'int', default: 0 })
+  @ApiProperty({ type: 'integer' })
   consecutiveFailures: number;
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
@@ -69,6 +92,7 @@ export class Monitor {
   lastCheckedAt: Date | null;
 
   @Column({ type: 'int', nullable: true })
+  @ApiProperty({ type: 'integer', nullable: true })
   lastResponseTimeMs: number | null;
 
   @CreateDateColumn({ type: 'timestamptz' })

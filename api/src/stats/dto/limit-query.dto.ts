@@ -4,7 +4,12 @@ import { IsInt, IsOptional, Max, Min } from 'class-validator';
 
 export class LimitQueryDto {
   /** How many items to return (1–200). */
-  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 50 })
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 1,
+    maximum: 200,
+    default: 50,
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()

@@ -8,7 +8,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import type { Relation } from 'typeorm';
-import { ApiHideProperty } from '@nestjs/swagger';
+import { ApiHideProperty, ApiProperty } from '@nestjs/swagger';
 import { Monitor } from '../monitors/monitor.entity.js';
 
 @Entity('check_results')
@@ -35,10 +35,12 @@ export class CheckResult {
 
   /** null when no response arrived (timeout, DNS or connection error). */
   @Column({ type: 'int', nullable: true })
+  @ApiProperty({ type: 'integer', nullable: true })
   statusCode: number | null;
 
   /** Time to response headers; null when no response arrived. */
   @Column({ type: 'int', nullable: true })
+  @ApiProperty({ type: 'integer', nullable: true })
   responseTimeMs: number | null;
 
   @Column({ type: 'text', nullable: true })

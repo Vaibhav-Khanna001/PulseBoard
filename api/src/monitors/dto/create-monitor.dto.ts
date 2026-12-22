@@ -15,7 +15,8 @@ import {
 import { MONITOR_LIMITS as L, MONITOR_METHODS } from '../monitor.types.js';
 import type { MonitorMethod } from '../monitor.types.js';
 
-const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+const trim = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
 
 export class CreateMonitorDto {
   @Transform(trim)
@@ -26,7 +27,11 @@ export class CreateMonitorDto {
 
   // require_tld: false lets http://localhost URLs through (the demo monitors use them).
   @Transform(trim)
-  @IsUrl({ require_tld: false, require_protocol: true, protocols: ['http', 'https'] })
+  @IsUrl({
+    require_tld: false,
+    require_protocol: true,
+    protocols: ['http', 'https'],
+  })
   @MaxLength(2048)
   url: string;
 
@@ -39,12 +44,14 @@ export class CreateMonitorDto {
   @IsInt()
   @Min(L.intervalSeconds.min)
   @Max(L.intervalSeconds.max)
+  @ApiPropertyOptional({ type: 'integer' })
   intervalSeconds?: number;
 
   @IsOptional()
   @IsInt()
   @Min(L.timeoutMs.min)
   @Max(L.timeoutMs.max)
+  @ApiPropertyOptional({ type: 'integer' })
   timeoutMs?: number;
 
   /** Exact status code that counts as up. Omit or send null to accept any status below 400. */
@@ -52,12 +59,14 @@ export class CreateMonitorDto {
   @IsInt()
   @Min(L.expectedStatus.min)
   @Max(L.expectedStatus.max)
+  @ApiPropertyOptional({ type: 'integer', nullable: true })
   expectedStatus?: number | null;
 
   @IsOptional()
   @IsInt()
   @Min(L.failureThreshold.min)
   @Max(L.failureThreshold.max)
+  @ApiPropertyOptional({ type: 'integer' })
   failureThreshold?: number;
 
   @IsOptional()

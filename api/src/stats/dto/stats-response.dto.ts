@@ -9,10 +9,12 @@ export class SeriesPointDto {
   /** Start of the time bucket. */
   bucket: Date;
   /** Average latency of successful checks in the bucket; null if none succeeded. */
+  @ApiProperty({ type: 'integer', nullable: true })
   avgMs: number | null;
   /** Share of successful checks in the bucket, 0–100. */
   uptimePct: number;
   /** Number of checks in the bucket. */
+  @ApiProperty({ type: 'integer' })
   checks: number;
 }
 
@@ -20,12 +22,15 @@ export class MonitorStatsDto {
   @ApiProperty({ enum: STATS_RANGES })
   range: StatsRange;
   /** Number of checks in the range. */
+  @ApiProperty({ type: 'integer' })
   totalChecks: number;
   /** Share of successful checks, 0–100; null when there are no checks in the range. */
   uptimePct: number | null;
   /** Average latency of successful checks, in ms. */
+  @ApiProperty({ type: 'integer', nullable: true })
   avgMs: number | null;
   /** 95th percentile latency of successful checks, in ms. */
+  @ApiProperty({ type: 'integer', nullable: true })
   p95Ms: number | null;
   /** Latency and uptime over time, oldest bucket first. */
   series: SeriesPointDto[];
@@ -39,6 +44,7 @@ export class IncidentDto {
   /** Error of the check that opened the incident, e.g. "HTTP 500" or "ECONNREFUSED". */
   cause: string;
   /** Length of the incident; counts up to now while it is ongoing. */
+  @ApiProperty({ type: 'integer' })
   durationSeconds: number;
 }
 
