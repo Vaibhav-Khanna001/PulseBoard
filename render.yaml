@@ -1,0 +1,42 @@
+# Render Blueprint: the free-tier deployment described in README "Deploying".
+# The database is Neon (free Postgres); paste its connection string when Render asks.
+services:
+  # NestJS API and check scheduler, built from api/Dockerfile.
+  # Free web services sleep after 15 minutes without traffic and wake on the next request.
+  - type: web
+    name: pulseboard-api
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: api
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass # deploy only after GitHub Actions CI passes
+    envVars:
+      - key: DATABASE_URL # Neon's direct (not pooled) connection string, with ?sslmode=require
+        sync: false
+      - key: ADMIN_PASSWORD # required for every change; reads stay public
+        sync: false
+      - key: BLOCK_PRIVATE_URLS
+        value: "true"
+      - key: DEMO_MODE
+        value: "true"
+      - key: DB_SYNC
+        value: "true"
+
+  # React app on Render's CDN. /api/* is proxied to the API, so the browser
+  # still calls a relative /api path and no CORS is needed.
+  - type: web
+    name: pulseboard
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    autoDeployTrigger: checksPass
+    routes:
+      # If Render gives the API a different URL (the name was taken), change it here.
+      - type: rewrite
+        source: /api/*
+        destination: https://pulseboard-api.onrender.com/api/*
+      - type: rewrite
+        source: /*
+        destination: /index.html
