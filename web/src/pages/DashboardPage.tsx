@@ -31,7 +31,7 @@ export function DashboardPage() {
         <ErrorPanel title="Could not load monitors" error={monitors.error} onRetry={() => void monitors.refetch()} />
       ) : monitors.data.length === 0 ? (
         <EmptyState title="No monitors yet">
-          <p>Add an HTTP endpoint and PulseBoard will start checking it right away.</p>
+          <p>Add a website, API, port, DNS record, certificate or cron job and PulseBoard will start checking it right away.</p>
           {addButton && <div className="mt-4">{addButton}</div>}
         </EmptyState>
       ) : (
