@@ -5,6 +5,7 @@
 **Self-hosted uptime monitoring and public status pages that start with one `docker compose up`.**
 
 <p>
+  <a href="https://github.com/Vaibhav-Khanna001/PulseBoard/actions/workflows/ci.yml"><img src="https://github.com/Vaibhav-Khanna001/PulseBoard/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
   <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
   <img src="https://img.shields.io/badge/NestJS-12-E0234E?logo=nestjs&logoColor=white" alt="NestJS 12" />
   <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16" />
