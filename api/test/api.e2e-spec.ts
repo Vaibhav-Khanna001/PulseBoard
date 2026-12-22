@@ -238,6 +238,23 @@ describe('REST API (HTTP end to end)', () => {
     expect(count).toBe(0);
   });
 
+  it('exposes Prometheus metrics without monitor names or URLs', async () => {
+    const m = await createMonitor();
+    await request(http).post(`/api/monitors/${m.id}/check`).expect(201);
+    await request(http).get(`/api/monitors/${m.id}`).expect(200);
+
+    const res = await request(http).get('/api/metrics').expect(200);
+    expect(res.headers['content-type']).toContain('text/plain');
+    expect(res.text).toMatch(/^pulseboard_checks_total\{result="up"\} [1-9]/m);
+    expect(res.text).toMatch(/^pulseboard_check_duration_seconds_count [1-9]/m);
+    expect(res.text).toMatch(/^pulseboard_monitors\{status="UP"\} [1-9]/m);
+    expect(res.text).toContain('pulseboard_scheduler_backlog_seconds');
+    expect(res.text).toContain('route="/api/monitors/:id",status="2xx"');
+    expect(res.text).toContain('process_cpu_user_seconds_total');
+    expect(res.text).not.toContain(PREFIX);
+    expect(res.text).not.toContain(targetUrl);
+  });
+
   it('publishes the OpenAPI document', async () => {
     const res = await request(http).get('/api/docs-json').expect(200);
     expect(Object.keys(res.body.paths)).toEqual(

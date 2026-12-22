@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
+import { httpRequestDuration } from '../metrics/metrics.js';
 
 const logger = new Logger('HTTP');
 /** An incoming X-Request-Id is kept only if it is short and harmless to log. */
@@ -21,6 +22,12 @@ export function requestLogging(req: Request, res: Response, next: NextFunction):
 
   res.on('finish', () => {
     const path = req.originalUrl.split('?')[0];
+    // The route template (/api/monitors/:id), never the raw path, keeps label values bounded.
+    const route = (req.route as { path?: string } | undefined)?.path ?? 'unmatched';
+    httpRequestDuration.observe(
+      { method: req.method, route, status: `${Math.floor(res.statusCode / 100)}xx` },
+      (performance.now() - started) / 1000,
+    );
     if (res.statusCode < 400 && QUIET_PATHS.has(path)) return;
     const fields = {
       requestId,

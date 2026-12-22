@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describeFetchError } from '../checks/checker.service.js';
 import { privateAddressOf } from '../checks/url-guard.js';
+import { alertDeliveries } from '../metrics/metrics.js';
 import { buildPayload, detectChannel } from './alert-message.js';
 import type { AlertChannel, AlertEvent } from './alert-message.js';
 
@@ -71,6 +72,7 @@ export class AlertsService implements OnApplicationShutdown {
     } while (!last.delivered && last.retryable && attempts < maxAttempts);
 
     const { delivered, statusCode, error } = last;
+    alertDeliveries.inc({ result: delivered ? 'delivered' : 'failed' });
     return { delivered, channel, statusCode, error, attempts };
   }
 

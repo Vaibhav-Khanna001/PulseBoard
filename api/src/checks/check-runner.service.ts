@@ -4,6 +4,7 @@ import { DataSource, IsNull, Repository } from 'typeorm';
 import type { AlertEvent } from '../alerts/alert-message.js';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { Incident } from '../incidents/incident.entity.js';
+import { checkDuration, checksTotal } from '../metrics/metrics.js';
 import { Monitor } from '../monitors/monitor.entity.js';
 import { CheckResult } from './check-result.entity.js';
 import { CheckerService } from './checker.service.js';
@@ -37,7 +38,10 @@ export class CheckRunnerService {
     const monitor = await this.monitors.findOneBy({ id: monitorId });
     if (!monitor) return null;
 
+    const stopTimer = checkDuration.startTimer();
     const outcome = await this.checker.check(monitor);
+    stopTimer();
+    checksTotal.inc({ result: outcome.isUp ? 'up' : 'down' });
 
     const recorded = await this.dataSource.transaction(async (em) => {
       const locked = await em.findOne(Monitor, {
