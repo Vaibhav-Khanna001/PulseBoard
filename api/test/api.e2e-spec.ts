@@ -109,6 +109,68 @@ describe('REST API (HTTP end to end)', () => {
     expect(res.body.message).toContain(message);
   });
 
+  it.each([
+    ['TCP', { type: 'TCP', url: '1.1.1.1:53' }],
+    ['DNS', { type: 'DNS', url: 'example.com', dnsRecordType: 'MX' }],
+    ['TLS', { type: 'TLS', url: 'https://example.com' }],
+    ['KEYWORD', { type: 'KEYWORD', keyword: 'ok' }],
+    ['JSON', { type: 'JSON', jsonPath: 'status', jsonExpected: 'ok' }],
+  ])('creates a %s monitor', async (_label, body) => {
+    const m = await createMonitor(body);
+    expect(m).toMatchObject(body);
+  });
+
+  it.each([
+    ['TCP without a port', { type: 'TCP', url: 'example.com' }, 'url must be host:port'],
+    ['KEYWORD without a keyword', { type: 'KEYWORD' }, 'keyword is required'],
+    ['an unknown type', { type: 'PING' }, 'type must be one of'],
+  ])('rejects %s', async (_label, body, message) => {
+    const res = await request(http)
+      .post('/api/monitors')
+      .send({ name: `${PREFIX}bad`, url: targetUrl, ...body })
+      .expect(400);
+    expect((res.body as { message: string[] }).message.join(' ')).toContain(message);
+  });
+
+  it('validates an update against the saved type, changing only what was sent', async () => {
+    const m = await createMonitor({ type: 'TCP', url: '1.1.1.1:53' });
+    const renamed = await request(http)
+      .patch(`/api/monitors/${m.id}`)
+      .send({ name: `${PREFIX}renamed` })
+      .expect(200);
+    expect(renamed.body).toMatchObject({ type: 'TCP', url: '1.1.1.1:53' });
+    await request(http)
+      .patch(`/api/monitors/${m.id}`)
+      .send({ url: 'https://example.com' })
+      .expect(400);
+  });
+
+  it('records heartbeat pings, and never shows the token publicly', async () => {
+    const m = await createMonitor({ type: 'HEARTBEAT' });
+    expect(m).toMatchObject({ type: 'HEARTBEAT', url: '' });
+    const hb = await request(http).get(`/api/monitors/${m.id}/heartbeat`).expect(200);
+    const { token, path } = hb.body as { token: string; path: string };
+    expect(path).toBe(`/api/heartbeat/${token}`);
+
+    for (const res of [
+      await request(http).get(`/api/monitors/${m.id}`),
+      await request(http).get('/api/monitors'),
+      await request(http).get('/api/status'),
+    ]) {
+      expect(JSON.stringify(res.body)).not.toContain(token);
+    }
+
+    await request(http).get(path).expect(200);
+    await request(http).post(path).expect(200);
+    const after = await request(http).get(`/api/monitors/${m.id}`).expect(200);
+    expect((after.body as { lastHeartbeatAt: string | null }).lastHeartbeatAt).not.toBeNull();
+
+    await request(http).get('/api/heartbeat/unknown-token-123456789012').expect(404);
+    await request(http).get('/api/heartbeat/x').expect(404);
+    const http2 = await createMonitor();
+    await request(http).get(`/api/monitors/${http2.id}/heartbeat`).expect(404);
+  });
+
   it('returns 400 for a malformed id and 404 for an unknown one', async () => {
     await request(http).get('/api/monitors/abc').expect(400);
     const res = await request(http).get(`/api/monitors/${MISSING_ID}`).expect(404);

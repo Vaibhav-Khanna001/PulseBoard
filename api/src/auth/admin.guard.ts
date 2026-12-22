@@ -6,14 +6,18 @@ import { AuthService } from './auth.service.js';
 
 const PUBLIC_KEY = 'isPublicWrite';
 
-/** Lets a write route through without a token (only the login route needs this). */
+/** Lets a write route through without a token (login, heartbeat pings). */
 export const PublicWrite = () => SetMetadata(PUBLIC_KEY, true);
+
+const ADMIN_ONLY_KEY = 'isAdminOnly';
+/** Requires the admin token even for a read: for responses that contain a secret. */
+export const AdminOnly = () => SetMetadata(ADMIN_ONLY_KEY, true);
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
  * Registered globally, so every route that changes data is protected by default,
- * including ones added later. Reads are always public.
+ * including ones added later. Reads are public unless marked @AdminOnly().
  */
 @Injectable()
 export class AdminGuard implements CanActivate {
@@ -24,7 +28,9 @@ export class AdminGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean {
     const req = context.switchToHttp().getRequest<Request>();
-    if (READ_METHODS.has(req.method) || !this.auth.required) return true;
+    if (!this.auth.required) return true;
+    const adminOnly = this.reflector.get<boolean>(ADMIN_ONLY_KEY, context.getHandler());
+    if (READ_METHODS.has(req.method) && !adminOnly) return true;
     if (this.reflector.get<boolean>(PUBLIC_KEY, context.getHandler())) return true;
 
     const [scheme, token] = (req.headers.authorization ?? '').split(' ');

@@ -83,4 +83,27 @@ describe('Admin auth (HTTP end to end)', () => {
     await request(http).patch(`/api/monitors/${id}`).send({ isActive: true }).expect(401);
     await request(http).delete(`/api/monitors/${id}`).set('authorization', auth).expect(204);
   });
+
+  it('keeps the heartbeat ping URL for admins, while the ping itself needs no login', async () => {
+    const login = await request(http)
+      .post('/api/auth/login')
+      .send({ password: PASSWORD })
+      .expect(200);
+    const auth = `Bearer ${(login.body as { token: string }).token}`;
+    const created = await request(http)
+      .post('/api/monitors')
+      .set('authorization', auth)
+      .send({ ...newMonitor(), type: 'HEARTBEAT' })
+      .expect(201);
+    const id = (created.body as { id: string }).id;
+
+    await request(http).get(`/api/monitors/${id}/heartbeat`).expect(401);
+    const hb = await request(http)
+      .get(`/api/monitors/${id}/heartbeat`)
+      .set('authorization', auth)
+      .expect(200);
+    const { path } = hb.body as { path: string };
+    await request(http).post(path).expect(200); // the cron job has no admin token
+    await request(http).delete(`/api/monitors/${id}`).set('authorization', auth).expect(204);
+  });
 });

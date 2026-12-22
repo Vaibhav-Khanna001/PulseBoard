@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import { Incident } from '../incidents/incident.entity.js';
@@ -6,6 +7,7 @@ import { StatsService } from '../stats/stats.service.js';
 import { CreateMonitorDto } from './dto/create-monitor.dto.js';
 import type { MonitorListItemDto } from './dto/monitor-list-item.dto.js';
 import { UpdateMonitorDto } from './dto/update-monitor.dto.js';
+import { applyTypeDefaults, monitorConfigErrors } from './monitor-config.js';
 import { Monitor } from './monitor.entity.js';
 
 /** How many recent results each dashboard card shows. */
@@ -43,7 +45,35 @@ export class MonitorsService {
   }
 
   create(dto: CreateMonitorDto): Promise<Monitor> {
-    return this.monitors.save(this.monitors.create(dto));
+    const monitor = this.monitors.create({ type: 'HTTP', ...sent(dto) });
+    prepare(monitor);
+    return this.monitors.save(monitor);
+  }
+
+  /** HEARTBEAT: the ping URL's secret, for admins setting up the monitored job. */
+  async heartbeatToken(id: string): Promise<string> {
+    const monitor = await this.findOne(id);
+    if (monitor.type !== 'HEARTBEAT' || !monitor.heartbeatToken) {
+      throw new NotFoundException('Not a heartbeat monitor');
+    }
+    return monitor.heartbeatToken;
+  }
+
+  /**
+   * A ping from a monitored job. A monitor that is not UP is checked at once,
+   * so recovery shows within seconds instead of at the next interval.
+   * Returns false for an unknown token.
+   */
+  async recordHeartbeat(token: string): Promise<boolean> {
+    const [rows] = (await this.dataSource.query(
+      `UPDATE monitors
+          SET last_heartbeat_at = now(),
+              next_check_at = CASE WHEN status <> 'UP' THEN now() ELSE next_check_at END
+        WHERE heartbeat_token = $1 AND type = 'HEARTBEAT'
+    RETURNING id`,
+      [token],
+    )) as [{ id: string }[], number];
+    return rows.length > 0;
   }
 
   /**
@@ -60,7 +90,8 @@ export class MonitorsService {
       if (!monitor) throw new NotFoundException('Monitor not found');
 
       const { isActive, ...fields } = dto;
-      Object.assign(monitor, fields);
+      Object.assign(monitor, sent(fields));
+      prepare(monitor);
 
       if (isActive === false && monitor.isActive) {
         // Pause: stop checking, and close any open incident (nobody is watching it any more).
@@ -114,4 +145,23 @@ export class MonitorsService {
     const result = await this.monitors.delete({ id });
     if (!result.affected) throw new NotFoundException('Monitor not found');
   }
+}
+
+/** Applies type defaults, validates the merged settings (400 if invalid), manages the heartbeat token. */
+function prepare(monitor: Monitor): void {
+  applyTypeDefaults(monitor);
+  const errors = monitorConfigErrors(monitor);
+  if (errors.length) throw new BadRequestException(errors);
+  monitor.heartbeatToken =
+    monitor.type === 'HEARTBEAT'
+      ? (monitor.heartbeatToken ?? randomBytes(24).toString('base64url'))
+      : null;
+}
+
+/**
+ * Only the fields the client sent. Validated DTOs are class instances whose unsent
+ * optional fields exist as undefined; merging those would blank the saved values.
+ */
+function sent<T extends object>(dto: T): Partial<T> {
+  return Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined)) as Partial<T>;
 }

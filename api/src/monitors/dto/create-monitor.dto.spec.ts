@@ -15,14 +15,6 @@ describe('CreateMonitorDto', () => {
     expect(await errorsFor(valid)).toEqual([]);
   });
 
-  it('accepts localhost URLs (used by the demo monitors)', async () => {
-    expect(await errorsFor({ ...valid, url: 'http://localhost:3000/api/health' })).toEqual([]);
-  });
-
-  it.each(['not a url', 'ftp://example.com', 'example.com'])('rejects the URL %s', async (url) => {
-    expect(await errorsFor({ ...valid, url })).toContain('url must be a URL address');
-  });
-
   it('requires a name', async () => {
     expect(await errorsFor({ url: valid.url })).toContain('name should not be empty');
   });

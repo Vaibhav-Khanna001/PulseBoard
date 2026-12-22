@@ -18,7 +18,9 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { AdminOnly } from '../auth/admin.guard.js';
 import { CreateMonitorDto } from './dto/create-monitor.dto.js';
 import { MonitorListItemDto } from './dto/monitor-list-item.dto.js';
 import { UpdateMonitorDto } from './dto/update-monitor.dto.js';
@@ -50,6 +52,19 @@ export class MonitorsController {
   @ApiNotFoundResponse({ description: 'Monitor not found' })
   findOne(@Param('id', ParseUUIDPipe) id: string): Promise<Monitor> {
     return this.monitors.findOne(id);
+  }
+
+  /** HEARTBEAT monitors: the ping URL the monitored job must call. Admins only (it is a secret). */
+  @Get(':id/heartbeat')
+  @AdminOnly()
+  @ApiOkResponse({ description: '{ token, path }' })
+  @ApiUnauthorizedResponse({ description: 'Admin token required' })
+  @ApiNotFoundResponse({ description: 'Not a heartbeat monitor' })
+  async heartbeat(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<{ token: string; path: string }> {
+    const token = await this.monitors.heartbeatToken(id);
+    return { token, path: `/api/heartbeat/${token}` };
   }
 
   /** Partial update. `isActive: false` pauses the monitor; `true` resumes it. */
