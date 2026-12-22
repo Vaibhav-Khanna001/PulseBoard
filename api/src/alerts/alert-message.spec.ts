@@ -1,0 +1,109 @@
+import {
+  buildPayload,
+  detectChannel,
+  formatDuration,
+  summary,
+} from './alert-message.js';
+import type { AlertEvent } from './alert-message.js';
+
+const opened: AlertEvent = {
+  type: 'incident.opened',
+  monitor: {
+    id: 'm1',
+    name: 'Payments API',
+    url: 'https://pay.example.com/health',
+  },
+  cause: 'HTTP 500',
+  startedAt: new Date('2026-01-01T10:00:00Z'),
+  resolvedAt: null,
+  link: 'https://pulse.example.com/monitors/m1',
+};
+const resolved: AlertEvent = {
+  ...opened,
+  type: 'incident.resolved',
+  resolvedAt: new Date('2026-01-01T10:02:10Z'),
+};
+
+describe('detectChannel', () => {
+  it.each([
+    ['https://hooks.slack.com/services/T0/B0/xyz', 'slack'],
+    ['https://discord.com/api/webhooks/123/abc', 'discord'],
+    ['https://discordapp.com/api/webhooks/123/abc', 'discord'],
+    ['https://discord.com/channels/123', 'webhook'], // not a webhook path
+    ['https://hooks.slack.com.evil.example/services/x', 'webhook'], // look-alike host
+    ['https://example.com/hooks/pulse', 'webhook'],
+  ])('%s -> %s', (url, channel) => {
+    expect(detectChannel(url)).toBe(channel);
+  });
+});
+
+describe('formatDuration', () => {
+  it.each([
+    [0, '0s'],
+    [45, '45s'],
+    [60, '1m'],
+    [130, '2m 10s'],
+    [3600, '1h'],
+    [3900, '1h 5m'],
+  ])('%i s -> %s', (seconds, text) => {
+    expect(formatDuration(seconds)).toBe(text);
+  });
+});
+
+describe('summary', () => {
+  it('names the monitor and the cause when it goes down', () => {
+    expect(summary(opened)).toBe('Payments API is down: HTTP 500');
+  });
+
+  it('gives the outage duration when it recovers', () => {
+    expect(summary(resolved)).toBe('Payments API is back up after 2m 10s');
+  });
+});
+
+describe('buildPayload', () => {
+  it('sends Slack mrkdwn text with a link back to PulseBoard', () => {
+    expect(buildPayload('slack', opened)).toEqual({
+      text: '🔴 *Payments API is down: HTTP 500*\nhttps://pay.example.com/health\n<https://pulse.example.com/monitors/m1|Open in PulseBoard>',
+    });
+  });
+
+  it('sends a coloured Discord embed', () => {
+    expect(buildPayload('discord', resolved)).toEqual({
+      username: 'PulseBoard',
+      embeds: [
+        {
+          title: '🟢 Payments API is back up after 2m 10s',
+          description: 'https://pay.example.com/health',
+          color: 0x16a34a,
+          timestamp: '2026-01-01T10:02:10.000Z',
+          url: 'https://pulse.example.com/monitors/m1',
+        },
+      ],
+    });
+  });
+
+  it('sends a structured event to any other endpoint', () => {
+    expect(buildPayload('webhook', resolved)).toEqual({
+      event: 'incident.resolved',
+      text: '🟢 Payments API is back up after 2m 10s',
+      monitor: opened.monitor,
+      incident: {
+        cause: 'HTTP 500',
+        startedAt: '2026-01-01T10:00:00.000Z',
+        resolvedAt: '2026-01-01T10:02:10.000Z',
+        durationSeconds: 130,
+      },
+      link: 'https://pulse.example.com/monitors/m1',
+    });
+  });
+
+  it('leaves out the link when PUBLIC_URL is not set', () => {
+    const noLink = { ...opened, link: null };
+    expect(buildPayload('slack', noLink)).toEqual({
+      text: '🔴 *Payments API is down: HTTP 500*\nhttps://pay.example.com/health',
+    });
+    expect(buildPayload('discord', noLink).embeds).toEqual([
+      expect.not.objectContaining({ url: expect.anything() }),
+    ]);
+  });
+});
