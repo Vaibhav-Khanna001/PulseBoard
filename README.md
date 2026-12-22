@@ -41,13 +41,15 @@ Small teams usually learn that their site is down from a customer. Hosted monito
 ## Features
 
 - **Seven check types:** HTTP status (GET or HEAD, expected status code), page contains text, JSON value at a path, TCP port, DNS record (A, AAAA, CNAME, MX, TXT, NS), TLS certificate expiry, and **heartbeat** for cron jobs, where the job calls PulseBoard and silence means DOWN. Each monitor has its own interval (10 s to 24 h) and timeout.
-- **Groups:** monitors are organised into named sections on the dashboard.
+- **Groups:** monitors are organised into named sections on the dashboard and the public status page.
 - **Automatic incidents:** a monitor goes DOWN only after N failures in a row, so a single blip does not raise an alarm. The incident closes by itself when the endpoint recovers.
 - **Alerts:** paste a Slack or Discord incoming webhook (or any URL that accepts JSON) into a monitor, and PulseBoard posts when an incident opens and resolves, and when its SLO starts or stops burning too fast. A **Send test alert** button checks the setup.
 - **Degraded, not just down:** give a monitor a latency threshold, and slow answers in a row turn it DEGRADED (no incident, but the status page says "Degraded performance").
 - **SLOs and error budgets:** set a target such as 99.9 % over 30 days and see how much of the error budget is left, how fast it is burning over 5 minutes to 6 hours, and get paged by multi-window burn-rate alerts, the method from Google's SRE workbook.
 - **Analytics:** uptime %, average, p50, p95 and p99 latency, and latency percentiles over the last hour, day, week, 30 days or 90 days.
-- **Public status page** at `/status`: an overall health banner and 90 days of daily uptime per service. It never exposes internal URLs.
+- **Public status page** at `/status`: an overall health banner, services by group with 90 days of daily uptime each, upcoming maintenance and recent incidents. It never exposes internal URLs or error details.
+- **Incident updates:** post Investigating, Identified, Monitoring or Resolved notes on an incident. Visitors see the timeline on the status page and on a paged incident history at `/status/history`.
+- **Maintenance windows:** schedule planned work for one or more monitors. During the window they are not checked, show Maintenance, and raise no incidents or alerts; the status page announces it in advance.
 - **Status badges:** SVG badges for a README or wiki (`status` or `uptime 30d | 99.95%`), with ready-to-paste Markdown on each public monitor's page.
 - **Monitor controls:** pause, resume and "check now" for every monitor.
 - **Safe to run in public:** an optional admin password protects every change while anyone can browse, private and internal addresses are refused, and raw checks are kept for 7 days (hourly roll-ups keep 100 days of history).
@@ -145,6 +147,8 @@ With three replicas, every shortest gap is at least the monitor's interval, so n
 | **No locks held during network calls** | The HTTP check runs first. The short transaction that records it starts only after the check finishes, so a slow endpoint never holds a database lock. |
 | **Hourly roll-ups with latency histograms** | A job folds raw checks into one row per monitor per hour: counts, a latency sum, and a 24-bucket latency histogram. Sums and counts add up exactly across hours, so 30- and 90-day uptime and averages are exact; p95 is interpolated from the summed histograms, the way Prometheus's `histogram_quantile` does, and lands within 1–2 % of the exact value. The job is an idempotent upsert that recomputes the newest hour, runs on one replica at a time through `pg_try_advisory_xact_lock`, and raw checks are deleted only once their hour is final, so a failed run never loses history. |
 | **Multi-window burn-rate alerts** | An SLO alert fires on how fast the error budget is being spent, not on single failures: a page when 2 % of the monthly budget goes in an hour (14.4x the sustainable rate over both 1 h and 5 m), a ticket at 6x over 6 h and 30 m. The long window proves the burn is real, the short one that it is still happening, so the alert clears soon after the problem stops. Uptime checks are sparse next to request traffic, so a level also needs two failures. The level last alerted on is stored and changed with a compare-and-set, so each change alerts once across replicas, and the all-clear goes out when the burn stops. The rules are pure functions with unit tests; an integration test replays known histories and expects exact burn rates. |
+| **Maintenance in the scheduler's query** | A monitor in a window is left out by the same SQL that claims due work (`NOT EXISTS` against the windows table), so no check, incident or alert can slip through, whichever replica runs. A sync job every 15 s moves monitors into the MAINTENANCE status and back out; a monitor that still has an open incident returns as DOWN, the rest as PENDING with an immediate check. The status page's overall banner ignores monitors in maintenance. |
+| **Keyset pagination for incident history** | `/status/incidents?before=` pages on `started_at` with an index, so page 50 costs the same as page 1, unlike `OFFSET`. Each page fetches one extra row to know whether there is another. Public incidents carry no internal cause text; only the updates an admin writes. |
 | **Analytics in SQL** | The SQL queries compute the stats instead of JavaScript: p95 with `percentile_cont`, uptime with `count(*) FILTER (...)`, time buckets with `date_bin`, and the last N checks per monitor with a `LATERAL` join. A `(monitor_id, checked_at)` index backs all of them. |
 | **Isolated, bounded checks** | Each check has its own timeout (`AbortSignal.timeout`) and runs in the background, up to 200 at once per replica, and the same monitor is never checked twice at the same time. A slow or dead endpoint never delays the others. |
 | **Horizontal scaling, verified** | Three API replicas run side by side with no coordinator: no monitor is checked twice, and the demo seed runs once under `pg_advisory_xact_lock`. See [Scaling out](#scaling-out). |
@@ -177,6 +181,8 @@ erDiagram
     MONITORS ||--o{ CHECK_RESULTS : records
     MONITORS ||--o{ INCIDENTS : opens
     MONITORS ||--o{ CHECK_ROLLUPS_HOURLY : "summarised in"
+    INCIDENTS ||--o{ INCIDENT_UPDATES : "has"
+    MAINTENANCE_WINDOWS }o--o{ MONITORS : covers
     MONITORS {
         uuid id PK
         varchar name
@@ -226,6 +232,19 @@ erDiagram
         timestamptz resolved_at
         text cause
     }
+    INCIDENT_UPDATES {
+        uuid id PK
+        uuid incident_id FK
+        varchar status
+        varchar message
+        timestamptz created_at
+    }
+    MAINTENANCE_WINDOWS {
+        uuid id PK
+        varchar title
+        timestamptz starts_at
+        timestamptz ends_at
+    }
     CHECK_ROLLUPS_HOURLY {
         uuid monitor_id PK
         timestamptz hour PK
@@ -242,24 +261,27 @@ Indexes:
 - `check_results (monitor_id, checked_at)` serves every stats query.
 - The primary key `check_rollups_hourly (monitor_id, hour)` serves the 30- and 90-day stats and the status page's daily bars.
 - `UNIQUE incidents (monitor_id) WHERE resolved_at IS NULL` allows at most one open incident per monitor.
+- `incidents (started_at)` serves the public incident history's keyset pages, and `incident_updates (incident_id, created_at)` each incident's timeline.
+- Maintenance windows link to monitors through the join table `maintenance_window_monitors`; a CHECK keeps `ends_at` after `starts_at`.
 
 ## Testing
 
-264 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
+284 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| Unit (`npm test`) | 172 | The incident and DEGRADED state machine; SLO error budgets, burn rates and alert levels; histogram percentiles; badge rendering and escaping; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord and plain webhooks, including SLO alerts; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
+| Unit (`npm test`) | 176 | The incident and DEGRADED state machine; SLO error budgets, burn rates and alert levels; histogram percentiles; the overall status with maintenance; badge rendering and escaping; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord and plain webhooks, including SLO alerts; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
 | Job claiming | 3 | Eight concurrent claimers over 200 due monitors never receive the same monitor. Paused and not-yet-due monitors are skipped. |
 | Check recording | 9 | TCP and heartbeat monitors recorded end to end. Slow successful checks make a monitor DEGRADED without an incident or an alert. A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. One alert is sent when the incident opens and one when it resolves, none without a webhook, and an unreachable webhook never affects the recorded check. |
-| Stats SQL | 15 | Exact uptime, average, p50, p95 and p99 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. 30- and 90-day stats from roll-ups match the raw numbers, and the status page gets exactly 90 UTC days per monitor. |
+| Stats SQL | 17 | Exact uptime, average, p50, p95 and p99 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. 30- and 90-day stats from roll-ups match the raw numbers, and the status page gets exactly 90 UTC days per monitor. Services come back ordered by group, and the incident history pages by keyset without causes or private monitors. |
+| Maintenance windows | 8 | A window stops checks and sets MAINTENANCE, a monitor with an open incident returns as DOWN, scheduled windows and paused monitors are left alone, the list exposes only monitor names, bad dates and unknown monitors are refused, and the status page shows only public monitors' windows. |
 | Admin auth | 6 | With a password set, reads stay public, changes without a valid token get 401, and a token from login allows create, update and delete. A heartbeat's token needs an admin to read, while the ping itself needs none. |
-| Demo seed | 1 | The catalog is added to an older database by name, without duplicating or touching existing monitors. |
+| Demo seed | 1 | The catalog is added to an older database by name, without duplicating or touching existing monitors, and exactly one upcoming maintenance window is kept. |
 | SLOs | 6 | Known histories give the exact error budget, burn rate per window and alert level (page, ticket or none). The alert job pages once, sends the all-clear when the burn stops, and clears the level when the SLO is removed. |
 | Roll-ups and retention | 4 | Hourly sums and histograms are exact, a second run changes nothing, raw checks survive until their hour is rolled up and then go after 7 days, and roll-ups go after 100 days. |
-| HTTP end to end | 30 | The whole app over HTTP: embeddable SVG badges for public monitors only, health, request IDs, creating each check type and rejecting bad settings per type, heartbeat pings, validation messages, 400 and 404 handling, pause and resume, "check now", webhook URLs never returned, test alerts, the status page never leaking URLs, cascade delete, Prometheus metrics without names or URLs, and the OpenAPI document. |
+| HTTP end to end | 32 | The whole app over HTTP: embeddable SVG badges for public monitors only, health, request IDs, creating each check type and rejecting bad settings per type, heartbeat pings, incident updates and maintenance windows over HTTP, validation messages, 400 and 404 handling, pause and resume, "check now", webhook URLs never returned, test alerts, the status page never leaking URLs, cascade delete, Prometheus metrics without names or URLs, and the OpenAPI document. |
 | Rate limits and headers | 3 | A client over the limit gets 429 while other clients are unaffected, the health check is never limited, and security headers are sent. |
-| Browser (Playwright) | 15 | In Chromium at desktop and phone sizes, against the Docker stack: the read-only dashboard, detail page and chart, the error budget card and the p50/p95/p99 lines, the 90-day range and a badge that loads, the status page's privacy and its 90 daily segments, a wrong password, an admin creating, opening and deleting a monitor, and a heartbeat monitor that turns UP when its ping URL is called. |
+| Browser (Playwright) | 19 | In Chromium at desktop and phone sizes, against the Docker stack: the read-only dashboard, detail page and chart, the error budget card and the p50/p95/p99 lines, the 90-day range and a badge that loads, the status page's privacy and its 90 daily segments, a wrong password, an admin creating, opening and deleting a monitor, a heartbeat monitor that turns UP when its ping URL is called, status-page groups and incident history, scheduling and cancelling maintenance, and an incident update that visitors see. |
 
 ```bash
 docker compose up -d db                   # PostgreSQL on localhost:5433
@@ -291,8 +313,14 @@ All routes are under `/api`. Full interactive docs are at `/api/docs`, and the O
 | GET | `/monitors/:id/stats?range=1h\|24h\|7d\|30d\|90d` | Uptime %, average, p50, p95 and p99 latency, time series |
 | GET | `/monitors/:id/slo` | Error budget over 30 days, burn rates over 5 m, 30 m, 1 h and 6 h, and the alert level |
 | GET | `/monitors/:id/checks?limit=50` | Recent check results |
-| GET | `/monitors/:id/incidents` | Incident history with durations |
-| GET | `/status` | Public status page data, with 90 days of daily uptime per service |
+| GET | `/monitors/:id/incidents` | Incident history with durations and update timelines |
+| POST | `/incidents/:id/updates` | Post a public update (`INVESTIGATING`, `IDENTIFIED`, `MONITORING` or `RESOLVED`) |
+| DELETE | `/incidents/:id/updates/:updateId` | Delete an update |
+| GET | `/maintenance` | Current, upcoming and recently ended maintenance windows |
+| POST | `/maintenance` | Schedule a window for one or more monitors (up to 30 days) |
+| DELETE | `/maintenance/:id` | End, cancel or delete a window |
+| GET | `/status` | Public status page data: overall status, services by group with 90 days of daily uptime, and maintenance |
+| GET | `/status/incidents?limit=25&before=` | Public incident history, newest first, in keyset pages |
 | GET | `/badges/:id/status.svg` | SVG status badge for a public monitor |
 | GET | `/badges/:id/uptime.svg?range=30d` | SVG uptime badge over any stats range |
 
@@ -391,7 +419,8 @@ PulseBoard/
 │   │   ├── checks/         checker, scheduler, incident state machine, SSRF guard, retention
 │   │   │   └── probes/     one class per check type: HTTP, TCP, DNS, TLS, heartbeat
 │   │   ├── alerts/         webhook formats (Slack, Discord, JSON) and delivery
-│   │   ├── incidents/
+│   │   ├── incidents/      incidents and their public updates
+│   │   ├── maintenance/    maintenance windows and the status sync job
 │   │   ├── stats/          SQL analytics, hourly roll-ups, status page and badges
 │   │   ├── demo/           demo endpoints and seed data
 │   │   └── health/
@@ -403,7 +432,7 @@ PulseBoard/
     └── src/
         ├── api/            typed client and TanStack Query hooks
         ├── components/     StatusBadge, UptimeBar, LatencyChart, ...
-        └── pages/          Dashboard, MonitorDetail, Status
+        └── pages/          Dashboard, MonitorDetail, Maintenance, Status, StatusHistory
 ```
 
 ## Trade-offs and next steps
@@ -420,6 +449,8 @@ These choices were deliberate, to keep the first version small:
 - **The SSRF guard checks addresses before connecting.** A DNS server that answers differently a moment later (DNS rebinding) could get past it; pinning the checked address in the HTTP client would close that gap. Off by default, because self-hosters often monitor services on their own network.
 - **Alerts are delivered in-process.** Retries cover transient failures, but an alert still in flight when the process crashes is lost. A transactional outbox table would make delivery durable.
 - **DNS checks skip the private-address rule.** They make no connection to the answer, so there is nothing to protect; the record itself is only compared.
+- **Maintenance status follows within 15 s.** Checks stop exactly at a window's start, because the scheduler's query excludes it; the MAINTENANCE badge comes from a sync job that runs every 15 s. Deleting a window removes it from history too.
+- **Incident history pages by start time in milliseconds.** PostgreSQL keeps microseconds, so two incidents that started within the same millisecond could straddle a page boundary and one be skipped; an `(started_at, id)` cursor would close that.
 - **Heartbeat tokens cannot be rotated yet.** Deleting and recreating the monitor issues a new one.
 - **The target field is still called `url`** for every type, even `host:port` for TCP, so v1 clients keep working.
 - **Scheduler in the API process.** This is fine at this scale, and replicas already share the work safely. Claiming happens in SQL, so moving it to a separate worker is a deployment change, not a rewrite.
