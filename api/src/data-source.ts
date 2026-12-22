@@ -5,6 +5,7 @@ import { CheckResult } from './checks/check-result.entity.js';
 import { Incident } from './incidents/incident.entity.js';
 import { migrations } from './migrations/index.js';
 import { Monitor } from './monitors/monitor.entity.js';
+import { CheckRollup } from './stats/check-rollup.entity.js';
 
 /**
  * For the TypeORM CLI only (npm run migration:generate / migration:run).
@@ -14,6 +15,6 @@ export default new DataSource({
   type: 'postgres',
   url: process.env.DATABASE_URL,
   namingStrategy: new SnakeNamingStrategy(),
-  entities: [Monitor, CheckResult, Incident],
+  entities: [Monitor, CheckResult, Incident, CheckRollup],
   migrations,
 });
