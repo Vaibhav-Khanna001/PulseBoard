@@ -16,6 +16,13 @@ export class SeriesPointDto {
   /** Number of checks in the bucket. */
   @ApiProperty({ type: 'integer' })
   checks: number;
+  /** Latency percentiles of successful checks in the bucket; null if none succeeded. */
+  @ApiProperty({ type: 'integer', nullable: true })
+  p50Ms: number | null;
+  @ApiProperty({ type: 'integer', nullable: true })
+  p95Ms: number | null;
+  @ApiProperty({ type: 'integer', nullable: true })
+  p99Ms: number | null;
 }
 
 export class MonitorStatsDto {
@@ -35,6 +42,12 @@ export class MonitorStatsDto {
    */
   @ApiProperty({ type: 'integer', nullable: true })
   p95Ms: number | null;
+  /** Median latency of successful checks, in ms (estimated for 30d and 90d, like p95). */
+  @ApiProperty({ type: 'integer', nullable: true })
+  p50Ms: number | null;
+  /** 99th percentile latency of successful checks, in ms (estimated for 30d and 90d). */
+  @ApiProperty({ type: 'integer', nullable: true })
+  p99Ms: number | null;
   /** Latency and uptime over time, oldest bucket first. */
   series: SeriesPointDto[];
 }

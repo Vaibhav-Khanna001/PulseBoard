@@ -100,6 +100,14 @@ describe('StatsService (PostgreSQL)', () => {
         uptimePct: 80,
         avgMs: 450, // failures' latency is ignored
         p95Ms: 765, // percentile_cont interpolates: 700 + 0.65 * 100
+        p50Ms: 450,
+        p99Ms: 793,
+      });
+      // One check per one-minute bucket: each bucket's percentiles are that check.
+      expect(result.series.find((p) => p.checks === 1 && p.avgMs === 100)).toMatchObject({
+        p50Ms: 100,
+        p95Ms: 100,
+        p99Ms: 100,
       });
     });
 
@@ -139,6 +147,8 @@ describe('StatsService (PostgreSQL)', () => {
         uptimePct: null,
         avgMs: null,
         p95Ms: null,
+        p50Ms: null,
+        p99Ms: null,
         series: [],
       });
     });
@@ -169,6 +179,16 @@ describe('StatsService (PostgreSQL)', () => {
       expect(month.p95Ms).toBeGreaterThanOrEqual(190);
       expect(month.p95Ms).toBeLessThanOrEqual(200);
       expect(month.series.reduce((n, p) => n + p.checks, 0)).toBe(100);
+      // Exact p50 is 148.5 ms and p99 196 ms; the estimates land in the right buckets.
+      expect(month.p50Ms).toBeGreaterThanOrEqual(140);
+      expect(month.p50Ms).toBeLessThanOrEqual(155);
+      expect(month.p99Ms).toBeGreaterThanOrEqual(190);
+      expect(month.p99Ms).toBeLessThanOrEqual(200);
+      for (const point of month.series) {
+        expect(point.p50Ms).not.toBeNull();
+        expect(point.p50Ms!).toBeLessThanOrEqual(point.p95Ms!);
+        expect(point.p95Ms!).toBeLessThanOrEqual(point.p99Ms!);
+      }
 
       const quarter = await stats.monitorStats(m.id, '90d');
       expect(quarter).toMatchObject({ totalChecks: 101, avgMs: 147 }); // (14553 + 30) / 99
@@ -213,6 +233,8 @@ describe('StatsService (PostgreSQL)', () => {
         uptimePct: null,
         avgMs: null,
         p95Ms: null,
+        p50Ms: null,
+        p99Ms: null,
         series: [],
       });
     });

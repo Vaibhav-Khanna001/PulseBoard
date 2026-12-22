@@ -47,3 +47,16 @@ export function histogramQuantile(counts: readonly number[], q: number): number 
   }
   return null;
 }
+
+/** p50, p95 and p99 estimated from one histogram; all null without samples. */
+export function latencyPercentiles(counts: readonly number[]): {
+  p50Ms: number | null;
+  p95Ms: number | null;
+  p99Ms: number | null;
+} {
+  return {
+    p50Ms: histogramQuantile(counts, 0.5),
+    p95Ms: histogramQuantile(counts, 0.95),
+    p99Ms: histogramQuantile(counts, 0.99),
+  };
+}
