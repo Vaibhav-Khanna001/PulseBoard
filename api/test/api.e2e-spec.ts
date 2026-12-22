@@ -453,6 +453,7 @@ describe('REST API (HTTP end to end)', () => {
     expect(res.text).toMatch(/^pulseboard_check_duration_seconds_count [1-9]/m);
     expect(res.text).toMatch(/^pulseboard_monitors\{status="UP"\} [1-9]/m);
     expect(res.text).toContain('pulseboard_scheduler_backlog_seconds');
+    expect(res.text).toMatch(/^pulseboard_alert_outbox_pending\{measure="count"\} \d+/m);
     expect(res.text).toContain('route="/api/monitors/:id",status="2xx"');
     expect(res.text).toContain('process_cpu_user_seconds_total');
     expect(res.text).not.toContain(PREFIX);

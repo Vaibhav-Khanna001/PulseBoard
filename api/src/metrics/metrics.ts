@@ -25,7 +25,7 @@ export const checkDuration = new Histogram({
 
 export const alertDeliveries = new Counter({
   name: 'pulseboard_alert_deliveries_total',
-  help: 'Alert webhooks sent, by result',
+  help: 'Alert delivery attempts, by result',
   labelNames: ['result'] as const,
   registers: [registry],
 });
@@ -49,5 +49,12 @@ export const monitorsByStatus = new Gauge({
 export const schedulerBacklog = new Gauge({
   name: 'pulseboard_scheduler_backlog_seconds',
   help: 'How long the most overdue active monitor has been waiting for its check',
+  registers: [registry],
+});
+
+export const alertOutboxPending = new Gauge({
+  name: 'pulseboard_alert_outbox_pending',
+  help: 'Alerts waiting to be delivered, and the age of the oldest in seconds',
+  labelNames: ['measure'] as const,
   registers: [registry],
 });

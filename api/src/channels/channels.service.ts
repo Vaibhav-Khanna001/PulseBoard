@@ -5,11 +5,9 @@ import { isURL } from 'class-validator';
 import { DataSource, In, Repository } from 'typeorm';
 import type { EntityManager } from 'typeorm';
 import type { ChannelType } from '../alerts/alert-message.js';
-import type { DeliveryTarget } from '../alerts/alerts.service.js';
 import type { ChannelDto, CreatedChannelDto } from './dto/channel.dto.js';
 import { CreateChannelDto } from './dto/create-channel.dto.js';
 import { ALERT_EVENT_GROUPS, NotificationChannel } from './notification-channel.entity.js';
-import type { AlertEventGroup } from './notification-channel.entity.js';
 
 /** Slack and Discord accept only their own payloads, so their URLs are checked up front. */
 const EXPECTED_HOSTS: Partial<Record<ChannelType, { hosts: string[]; example: string }>> = {
@@ -79,21 +77,6 @@ export class ChannelsService {
   async remove(id: string): Promise<void> {
     const { affected } = await this.channels.delete({ id });
     if (!affected) throw new NotFoundException('Channel not found');
-  }
-
-  /** A monitor's channels that subscribe to this kind of alert. */
-  static targetsFor(
-    em: EntityManager,
-    monitorId: string,
-    group: AlertEventGroup,
-  ): Promise<DeliveryTarget[]> {
-    return em.query(
-      `SELECT c.type, c.target
-         FROM monitor_channels mc
-         JOIN notification_channels c ON c.id = mc.channel_id
-        WHERE mc.monitor_id = $1 AND $2 = ANY (c.events)`,
-      [monitorId, group],
-    );
   }
 
   /** The channels for a monitor's channelIds, or 400 if any is unknown. */

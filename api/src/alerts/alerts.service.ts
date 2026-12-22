@@ -1,5 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
-import type { OnApplicationShutdown } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describeFetchError } from '../checks/checker.service.js';
@@ -24,7 +23,7 @@ export interface DeliveryResult {
   attempts: number;
 }
 
-interface AttemptResult {
+export interface AttemptResult {
   delivered: boolean;
   statusCode: number | null;
   error: string | null;
@@ -33,18 +32,14 @@ interface AttemptResult {
 }
 
 /**
- * Sends alerts to notification channels.
- *
- * Delivery is at-least-once within one process: transient failures (network
- * errors, timeouts, 429, 5xx) are retried with backoff, while other 4xx answers
- * (a deleted or malformed webhook) fail fast. Alerts are sent in the background,
- * so a slow webhook never delays checks, and shutdown waits for any still in flight.
+ * Sends alerts to notification channels. Incident and SLO alerts reach it through
+ * the outbox (AlertOutboxService), one attempt per call; the test button uses
+ * deliver(), which retries transient failures in place so it can answer at once.
+ * Transient means network errors, timeouts, 429 and 5xx; other 4xx answers (a
+ * deleted or malformed webhook) fail fast.
  */
 @Injectable()
-export class AlertsService implements OnApplicationShutdown {
-  private readonly logger = new Logger(AlertsService.name);
-  private readonly inFlight = new Set<Promise<void>>();
-
+export class AlertsService {
   /** Wait before each retry; three attempts in all. Tests shorten these. */
   retryDelaysMs = [1_000, 4_000];
   timeoutMs = 5_000;
@@ -63,47 +58,24 @@ export class AlertsService implements OnApplicationShutdown {
 
   /** Sends one alert, retrying transient failures, and reports the outcome. Never throws. */
   async deliver(to: DeliveryTarget, event: AlertEvent): Promise<DeliveryResult> {
-    const channel = to.type;
-    const body = JSON.stringify(buildPayload(channel, event));
     const maxAttempts = this.retryDelaysMs.length + 1;
-
     let attempts = 0;
     let last: AttemptResult;
     do {
       if (attempts > 0) await sleep(this.retryDelaysMs[attempts - 1]);
       attempts++;
-      last = await this.post(to.target, body);
+      last = await this.attempt(to, event);
     } while (!last.delivered && last.retryable && attempts < maxAttempts);
 
     const { delivered, statusCode, error } = last;
-    alertDeliveries.inc({ result: delivered ? 'delivered' : 'failed' });
-    return { delivered, channel, statusCode, error, attempts };
+    return { delivered, channel: to.type, statusCode, error, attempts };
   }
 
-  /** Queues an alert without waiting for it; the result is logged. */
-  notify(to: DeliveryTarget, event: AlertEvent): void {
-    const task = this.deliver(to, event)
-      .then((r) => {
-        const what = `${event.type} alert for "${event.monitor.name}" (${r.channel})`;
-        if (r.delivered) {
-          this.logger.log(`Delivered ${what} after ${r.attempts} attempt(s)`);
-        } else {
-          this.logger.warn(
-            `Failed to deliver ${what} after ${r.attempts} attempt(s): ${r.error}`,
-          );
-        }
-      })
-      .finally(() => this.inFlight.delete(task));
-    this.inFlight.add(task);
-  }
-
-  /** Resolves once every queued alert has been delivered or has given up. */
-  async drain(): Promise<void> {
-    await Promise.allSettled(this.inFlight);
-  }
-
-  async onApplicationShutdown(): Promise<void> {
-    await this.drain();
+  /** One attempt at sending an alert. Never throws. */
+  async attempt(to: DeliveryTarget, event: AlertEvent): Promise<AttemptResult> {
+    const result = await this.post(to.target, JSON.stringify(buildPayload(to.type, event)));
+    alertDeliveries.inc({ result: result.delivered ? 'delivered' : 'failed' });
+    return result;
   }
 
   private async post(url: string, body: string): Promise<AttemptResult> {

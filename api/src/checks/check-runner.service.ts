@@ -2,9 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import type { AlertEvent } from '../alerts/alert-message.js';
+import { AlertOutboxService } from '../alerts/alert-outbox.service.js';
 import { AlertsService } from '../alerts/alerts.service.js';
-import type { DeliveryTarget } from '../alerts/alerts.service.js';
-import { ChannelsService } from '../channels/channels.service.js';
 import { Incident } from '../incidents/incident.entity.js';
 import { checkDuration, checksTotal } from '../metrics/metrics.js';
 import { Monitor } from '../monitors/monitor.entity.js';
@@ -19,6 +18,7 @@ export class CheckRunnerService {
     private readonly checker: CheckerService,
     private readonly dataSource: DataSource,
     private readonly alerts: AlertsService,
+    private readonly outbox: AlertOutboxService,
   ) {}
 
   /**
@@ -30,9 +30,10 @@ export class CheckRunnerService {
    * change and the incident are saved together, and two checks of the same
    * monitor finishing at once cannot both open an incident.
    *
-   * If an incident opened or resolved, an alert to each of the monitor's channels
-   * is queued only after the transaction commits, so an alert can never announce a
-   * change that was rolled back, and a slow webhook never holds the row lock.
+   * If an incident opened or resolved, an alert for each of the monitor's
+   * channels goes into the outbox in the same transaction: it exists exactly
+   * when the change committed, and is sent afterwards, so a slow webhook never
+   * holds the row lock.
    *
    * Returns null if the monitor was deleted in the meantime.
    */
@@ -88,15 +89,13 @@ export class CheckRunnerService {
         }
       }
 
-      const targets: DeliveryTarget[] = alert
-        ? await ChannelsService.targetsFor(em, monitorId, 'incident')
-        : [];
-      return { check, alert, targets };
+      const queued = alert ? await this.outbox.enqueue(em, monitorId, 'incident', alert) : 0;
+      return { check, queued };
     });
 
     if (!recorded) return null;
-    // The transaction has committed: now it is safe to tell the outside world.
-    for (const target of recorded.targets) this.alerts.notify(target, recorded.alert!);
+    // Committed: send the alerts now rather than at the dispatcher's next tick.
+    if (recorded.queued > 0) this.outbox.kick();
     return recorded.check;
   }
 

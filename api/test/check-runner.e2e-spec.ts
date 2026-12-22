@@ -9,7 +9,7 @@ import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource, Like } from 'typeorm';
-import { AlertsService } from '../src/alerts/alerts.service.js';
+import { AlertOutboxService } from '../src/alerts/alert-outbox.service.js';
 import { CheckRunnerService } from '../src/checks/check-runner.service.js';
 import { CheckResult } from '../src/checks/check-result.entity.js';
 import { ChecksModule } from '../src/checks/checks.module.js';
@@ -30,7 +30,7 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
   let url: string;
   let nextStatus = 200; // what the fake endpoint answers next
   let nextDelayMs = 0; // and how long it takes
-  let alerts: AlertsService;
+  let outbox: AlertOutboxService;
   let hookServer: Server;
   let hookUrl: string;
   let received: Record<string, unknown>[]; // alert bodies the fake webhook got
@@ -56,7 +56,7 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
     }).compile();
     runner = moduleRef.get(CheckRunnerService);
     dataSource = moduleRef.get(DataSource);
-    alerts = moduleRef.get(AlertsService);
+    outbox = moduleRef.get(AlertOutboxService);
 
     hookServer = createServer((req, res) => {
       let raw = '';
@@ -78,6 +78,8 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
 
   afterEach(async () => {
     await dataSource.getRepository(Monitor).delete({ name: Like(`${PREFIX}%`) });
+    // Their outbox rows go with them.
+    await dataSource.getRepository(NotificationChannel).delete({ name: Like(`${PREFIX}%`) });
   });
 
   afterAll(async () => {
@@ -174,16 +176,19 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
 
   it('sends an alert when an incident opens and when it resolves', async () => {
     const m = await createMonitor({ channels: [await channel(hookUrl)] });
+    const kick = vi.spyOn(outbox, 'kick');
 
     nextStatus = 500;
     await runner.runAndRecord(m.id); // under threshold: no alert
-    await alerts.drain();
+    await outbox.dispatch(); // waits for a batch already started by the runner
     expect(received).toHaveLength(0);
 
     await runner.runAndRecord(m.id); // DOWN: incident opens
     await runner.runAndRecord(m.id); // still DOWN: no second alert
-    await alerts.drain();
+    await outbox.dispatch(); // waits for a batch already started by the runner
     expect(received).toHaveLength(1);
+    expect(kick).toHaveBeenCalledTimes(1); // the runner sends at once, not at the next tick
+    kick.mockRestore();
     expect(received[0]).toMatchObject({
       event: 'incident.opened',
       monitor: { id: m.id, name: m.name, url },
@@ -193,7 +198,7 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
     nextStatus = 200;
     await runner.runAndRecord(m.id); // recovery
     await runner.runAndRecord(m.id); // still UP: no alert
-    await alerts.drain();
+    await outbox.dispatch(); // waits for a batch already started by the runner
     expect(received).toHaveLength(2);
     const [incident] = await incidents(m.id);
     expect(received[1]).toMatchObject({
@@ -211,20 +216,19 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
     const m = await createMonitor({ failureThreshold: 1 });
     nextStatus = 500;
     await runner.runAndRecord(m.id);
-    await alerts.drain();
+    await outbox.dispatch(); // waits for a batch already started by the runner
 
     expect(await incidents(m.id)).toHaveLength(1);
     expect(received).toHaveLength(0);
   });
 
   it('still records the check when the webhook is unreachable', async () => {
-    alerts.retryDelaysMs = [10, 10];
     const unreachable = 'http://127.0.0.1:59999/hook';
     const m = await createMonitor({ failureThreshold: 1, channels: [await channel(unreachable)] });
     nextStatus = 500;
 
     const check = await runner.runAndRecord(m.id);
-    await alerts.drain();
+    await outbox.dispatch(); // waits for a batch already started by the runner
 
     expect(check).toMatchObject({ isUp: false, statusCode: 500 });
     expect(await reload(m.id)).toMatchObject({ status: 'DOWN' });
@@ -252,7 +256,7 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
       status: 'UP',
       consecutiveSlow: 0,
     });
-    await alerts.drain();
+    await outbox.dispatch(); // waits for a batch already started by the runner
     expect(received).toEqual([]); // DEGRADED is not an incident: no alert
   });
 

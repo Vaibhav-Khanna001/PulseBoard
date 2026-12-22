@@ -2,9 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import type { AlertEvent } from '../alerts/alert-message.js';
+import { AlertOutboxService } from '../alerts/alert-outbox.service.js';
 import { AlertsService } from '../alerts/alerts.service.js';
-import type { DeliveryTarget } from '../alerts/alerts.service.js';
-import { ChannelsService } from '../channels/channels.service.js';
 import { burnLevel, burnRate, BURN_RULES, errorBudget, sloAlertType } from './slo.js';
 import type { SloAlertLevel } from './slo.js';
 import { SloService } from './slo.service.js';
@@ -34,6 +33,7 @@ export class SloAlertService {
     private readonly dataSource: DataSource,
     private readonly slo: SloService,
     private readonly alerts: AlertsService,
+    private readonly outbox: AlertOutboxService,
   ) {}
 
   @Interval(60_000)
@@ -47,7 +47,7 @@ export class SloAlertService {
 
   /** Returns the level changes made, or null if another replica holds the lock. */
   async evaluate(): Promise<{ monitorId: string; level: SloAlertLevel }[] | null> {
-    const queued: { target: DeliveryTarget; event: AlertEvent }[] = [];
+    let queued = 0;
 
     const changes = await this.dataSource.transaction(async (em) => {
       const [{ locked }] = (await em.query('SELECT pg_try_advisory_xact_lock($1) AS locked', [
@@ -86,7 +86,6 @@ export class SloAlertService {
 
         const type = sloAlertType(m.sloAlertLevel, level);
         if (!type) continue;
-        const targets = await ChannelsService.targetsFor(em, m.id, 'slo');
         // The rule that fired names the window; the all-clear reports the last hour.
         const window = BURN_RULES.find((r) => r.level === level)?.long ?? '1h';
         const rate = burnRate(w[window], m.sloTarget);
@@ -104,13 +103,13 @@ export class SloAlertService {
             budgetRemainingPct: errorBudget(months.get(m.id)!, m.sloTarget).remainingPct,
           },
         };
-        for (const target of targets) queued.push({ target, event });
+        // Same transaction as the new level: the alert exists exactly when the level changed.
+        queued += await this.outbox.enqueue(em, m.id, 'slo', event);
       }
       return made;
     });
 
-    // Alerts leave only after the new levels are committed.
-    for (const a of queued) this.alerts.notify(a.target, a.event);
+    if (queued > 0) this.outbox.kick();
     return changes;
   }
 }

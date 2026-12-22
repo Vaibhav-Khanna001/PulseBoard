@@ -173,17 +173,6 @@ describe('AlertsService', () => {
     });
   });
 
-  it('notify() returns at once and drain() waits for delivery', async () => {
-    answers = [500];
-    const service = makeService();
-
-    service.notify(hook(`${base}/hook`), event);
-    expect(received).toHaveLength(0); // nothing sent synchronously
-
-    await service.drain();
-    expect(received).toHaveLength(2); // failed once, then delivered
-  });
-
   it('refuses a webhook on a private address with BLOCK_PRIVATE_URLS=true, without retrying', async () => {
     const service = makeService({ BLOCK_PRIVATE_URLS: 'true' });
     expect(await service.deliver(hook(`${base}/hook`), event)).toEqual({

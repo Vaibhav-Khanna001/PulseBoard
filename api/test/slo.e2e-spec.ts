@@ -12,7 +12,8 @@ import { NotificationChannel } from '../src/channels/notification-channel.entity
 import { Monitor } from '../src/monitors/monitor.entity.js';
 import { ChecksModule } from '../src/checks/checks.module.js';
 import { IncidentsModule } from '../src/incidents/incidents.module.js';
-import { AlertsService } from '../src/alerts/alerts.service.js';
+import type { AlertEvent } from '../src/alerts/alert-message.js';
+import { AlertOutboxService } from '../src/alerts/alert-outbox.service.js';
 import { SloAlertService } from '../src/slo/slo-alert.service.js';
 import { SloModule } from '../src/slo/slo.module.js';
 import { SloService } from '../src/slo/slo.service.js';
@@ -167,14 +168,21 @@ describe('SloService (PostgreSQL)', () => {
     const burst = range(10, 1, 1, (i) => i >= 3); // 3 of 10 checks failed in the last 10 minutes
     const levelOf = async (id: string) =>
       (await dataSource.getRepository(Monitor).findOneByOrFail({ id })).sloAlertLevel;
-    /** The alert events queued for one monitor, in order. */
-    const eventsFor = (
-      notify: { mock: { calls: Parameters<AlertsService['notify']>[] } },
-      id: string,
-    ) => notify.mock.calls.map(([, event]) => event).filter((e) => e.monitor.id === id);
+    /** The alert events in the outbox for one monitor, in order. */
+    const eventsFor = async (id: string) =>
+      (
+        (await dataSource.query(
+          `SELECT event FROM alert_outbox WHERE event -> 'monitor' ->> 'id' = $1 ORDER BY id`,
+          [id],
+        )) as { event: AlertEvent }[]
+      ).map((r) => r.event);
+    // Rows are only read here; nothing is sent to the fake Slack URL.
+    beforeEach(() =>
+      vi.spyOn(moduleRef.get(AlertOutboxService), 'kick').mockImplementation(() => {}),
+    );
+    afterEach(() => vi.restoreAllMocks());
 
     it('pages once when the budget burns fast, then sends the all-clear', async () => {
-      const notify = vi.spyOn(moduleRef.get(AlertsService), 'notify').mockImplementation(() => {});
       const job = moduleRef.get(SloAlertService);
       const m = await createMonitor('alert', 99, { channels: [await channel(WEBHOOK, 'slack')] });
       await insertChecks(m.id, burst);
@@ -183,8 +191,8 @@ describe('SloService (PostgreSQL)', () => {
       await job.evaluate(); // no change: no second page
 
       expect(await levelOf(m.id)).toBe('PAGE');
-      expect(eventsFor(notify, m.id).map((e) => e.type)).toEqual(['slo.page']);
-      expect(eventsFor(notify, m.id)[0].slo).toEqual({
+      expect((await eventsFor(m.id)).map((e) => e.type)).toEqual(['slo.page']);
+      expect((await eventsFor(m.id))[0].slo).toEqual({
         target: 99,
         window: '1h',
         burnRate: 30,
@@ -195,12 +203,10 @@ describe('SloService (PostgreSQL)', () => {
       await job.evaluate();
 
       expect(await levelOf(m.id)).toBe('NONE');
-      expect(eventsFor(notify, m.id).map((e) => e.type)).toEqual(['slo.page', 'slo.recovered']);
-      notify.mockRestore();
+      expect((await eventsFor(m.id)).map((e) => e.type)).toEqual(['slo.page', 'slo.recovered']);
     });
 
     it('tracks the level without channels, and clears it when the SLO is removed', async () => {
-      const notify = vi.spyOn(moduleRef.get(AlertsService), 'notify').mockImplementation(() => {});
       const job = moduleRef.get(SloAlertService);
       const m = await createMonitor('silent');
       await insertChecks(m.id, burst);
@@ -212,8 +218,7 @@ describe('SloService (PostgreSQL)', () => {
       await job.evaluate();
 
       expect(await levelOf(m.id)).toBe('NONE');
-      expect(eventsFor(notify, m.id)).toEqual([]);
-      notify.mockRestore();
+      expect(await eventsFor(m.id)).toEqual([]);
     });
   });
 });
