@@ -1,6 +1,8 @@
 // Display helpers. The API sends ISO strings and plain numbers; formatting
 // happens here, in the browser's locale and time zone.
 
+import type { Monitor } from '../api/types.ts'
+
 const DASH = '—'
 
 export function formatMs(ms: number | null | undefined): string {
@@ -54,7 +56,30 @@ export function formatDateTime(iso: string): string {
 
 export function formatInterval(seconds: number): string {
   if (seconds < 60) return `${seconds}s`
+  if (seconds % 3600 === 0) return `${seconds / 3600}h`
   return seconds % 60 === 0 ? `${seconds / 60}m` : formatDuration(seconds)
+}
+
+/** Short "what is checked" line for cards and headers, per monitor type. */
+export function describeTarget(m: Pick<Monitor, 'type' | 'url' | 'method' | 'dnsRecordType'>): string {
+  // The demo's simulated services run on the API itself (localhost); say so instead.
+  const host = /^https?:\/\/localhost[:/]/.test(m.url) ? 'simulated service' : hostOf(m.url)
+  switch (m.type) {
+    case 'HTTP':
+      return `${m.method} ${host}`
+    case 'KEYWORD':
+      return `Keyword on ${host}`
+    case 'JSON':
+      return `JSON value on ${host}`
+    case 'TCP':
+      return `TCP ${m.url}`
+    case 'DNS':
+      return `DNS ${m.dnsRecordType ?? 'A'} ${m.url}`
+    case 'TLS':
+      return `TLS certificate of ${host}`
+    case 'HEARTBEAT':
+      return 'Heartbeat from a job'
+  }
 }
 
 export function hostOf(url: string): string {

@@ -3,6 +3,12 @@
 export const MONITOR_STATUSES = ['PENDING', 'UP', 'DOWN', 'PAUSED'] as const
 export type MonitorStatus = (typeof MONITOR_STATUSES)[number]
 
+export const MONITOR_TYPES = ['HTTP', 'KEYWORD', 'JSON', 'TCP', 'DNS', 'TLS', 'HEARTBEAT'] as const
+export type MonitorType = (typeof MONITOR_TYPES)[number]
+
+export const DNS_RECORD_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'TXT'] as const
+export type DnsRecordType = (typeof DNS_RECORD_TYPES)[number]
+
 export const MONITOR_METHODS = ['GET', 'HEAD'] as const
 export type MonitorMethod = (typeof MONITOR_METHODS)[number]
 
@@ -17,7 +23,18 @@ export type AlertChannel = 'slack' | 'discord' | 'webhook'
 export interface Monitor {
   id: string
   name: string
+  type: MonitorType
+  /** The target: a URL, host:port (TCP) or a hostname (DNS); empty for HEARTBEAT. */
   url: string
+  groupName: string | null
+  keyword: string | null
+  jsonPath: string | null
+  jsonExpected: string | null
+  dnsRecordType: DnsRecordType | null
+  dnsExpected: string | null
+  tlsMinDays: number | null
+  certExpiresAt: string | null
+  lastHeartbeatAt: string | null
   method: MonitorMethod
   intervalSeconds: number
   timeoutMs: number
@@ -93,7 +110,15 @@ export interface StatusPage {
 
 export interface MonitorInput {
   name: string
+  type: MonitorType
   url: string
+  groupName: string | null
+  keyword?: string
+  jsonPath?: string
+  jsonExpected?: string
+  dnsRecordType?: DnsRecordType
+  dnsExpected?: string | null
+  tlsMinDays?: number
   method: MonitorMethod
   intervalSeconds: number
   timeoutMs: number
@@ -123,4 +148,10 @@ export interface AuthInfo {
 export interface LoginResult {
   token: string
   expiresAt: string
+}
+
+/** GET /monitors/:id/heartbeat (admin only): the URL the monitored job calls. */
+export interface HeartbeatInfo {
+  token: string
+  path: string
 }

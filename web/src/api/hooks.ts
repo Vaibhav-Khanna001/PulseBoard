@@ -7,6 +7,7 @@ import type {
   AuthInfo,
   LoginResult,
   CheckResult,
+  HeartbeatInfo,
   Incident,
   Monitor,
   MonitorInput,
@@ -163,6 +164,16 @@ export function useCheckNow(id: string) {
 export function useSendTestAlert(id: string) {
   return useMutation({
     mutationFn: () => api<AlertDelivery>(`/monitors/${id}/alerts/test`, { method: 'POST' }),
+  })
+}
+
+/** The heartbeat ping path: admin only, so fetched only when the user can edit. */
+export function useHeartbeat(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.monitor(id), 'heartbeat'],
+    queryFn: () => api<HeartbeatInfo>(`/monitors/${id}/heartbeat`),
+    enabled,
+    staleTime: Infinity,
   })
 }
 

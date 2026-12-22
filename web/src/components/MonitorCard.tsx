@@ -1,6 +1,6 @@
 import { Link } from 'react-router'
 import type { MonitorListItem } from '../api/types.ts'
-import { formatInterval, formatMs, formatPct, hostOf, timeAgo } from '../lib/format.ts'
+import { describeTarget, formatInterval, formatMs, formatPct, timeAgo } from '../lib/format.ts'
 import { StatusBadge } from './StatusBadge.tsx'
 import { UptimeBar } from './UptimeBar.tsx'
 
@@ -20,7 +20,7 @@ export function MonitorCard({ monitor, now }: { monitor: MonitorListItem; now: n
             {monitor.name}
           </h2>
           <p className="mt-0.5 truncate text-sm text-ink-muted">
-            {monitor.method} {hostOf(monitor.url)} · every {formatInterval(monitor.intervalSeconds)}
+            {describeTarget(monitor)} · every {formatInterval(monitor.intervalSeconds)}
             {!monitor.isPublic && ' · private'}
           </p>
         </div>

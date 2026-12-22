@@ -40,15 +40,38 @@ export function DashboardPage() {
             <ErrorPanel title="Showing the last data received" error={monitors.error} />
           )}
           <Summary monitors={monitors.data} />
-          <section aria-label="Monitors" className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {monitors.data.map((m) => (
-              <MonitorCard key={m.id} monitor={m} now={now} />
-            ))}
-          </section>
+          {groupMonitors(monitors.data).map(([group, items]) => (
+            <section key={group ?? ''} aria-label={group ?? 'Monitors'} className="space-y-3">
+              {group !== null && (
+                <h2 className="text-sm font-medium text-ink-muted">
+                  {group} <span className="tabular-nums">({items.length})</span>
+                </h2>
+              )}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {items.map((m) => (
+                  <MonitorCard key={m.id} monitor={m} now={now} />
+                ))}
+              </div>
+            </section>
+          ))}
         </>
       )}
     </div>
   )
+}
+
+/**
+ * Sections by group name, alphabetically, with ungrouped monitors last as "Other".
+ * With no groups at all, one untitled section (null) keeps the flat grid.
+ */
+function groupMonitors(monitors: MonitorListItem[]): [string | null, MonitorListItem[]][] {
+  if (monitors.every((m) => !m.groupName)) return [[null, monitors]]
+  const groups = new Map<string, MonitorListItem[]>()
+  for (const m of monitors) {
+    const key = m.groupName ?? 'Other'
+    groups.set(key, [...(groups.get(key) ?? []), m])
+  }
+  return [...groups.entries()].sort(([a], [b]) => (a === 'Other' ? 1 : b === 'Other' ? -1 : a.localeCompare(b)))
 }
 
 function PageHeader({ count, unavailable, action }: { count: number | undefined; unavailable: boolean; action: ReactNode }) {
@@ -61,7 +84,7 @@ function PageHeader({ count, unavailable, action }: { count: number | undefined;
             ? 'Monitors are unavailable right now'
             : count === undefined
             ? 'Loading…'
-            : `${count} ${count === 1 ? 'endpoint' : 'endpoints'}, checked on their own schedules`}
+            : `${count} ${count === 1 ? 'monitor' : 'monitors'}, checked on their own schedules`}
         </p>
       </div>
       {action}

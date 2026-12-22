@@ -1,12 +1,42 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError } from '../api/client.ts'
 import { useCreateMonitor, useUpdateMonitor } from '../api/hooks.ts'
-import { MONITOR_METHODS, type Monitor, type MonitorInput, type MonitorMethod } from '../api/types.ts'
+import {
+  DNS_RECORD_TYPES,
+  MONITOR_METHODS,
+  MONITOR_TYPES,
+  type DnsRecordType,
+  type Monitor,
+  type MonitorInput,
+  type MonitorMethod,
+  type MonitorType,
+} from '../api/types.ts'
 import { alertChannelLabel } from '../lib/format.ts'
 import { inputClass, primaryButton, secondaryButton } from '../lib/styles.ts'
 
+/** Label in the type picker, and how the target field is asked for. */
+const TYPE_INFO: Record<MonitorType, { label: string; target?: { label: string; placeholder: string } }> = {
+  HTTP: { label: 'HTTP status', target: { label: 'URL', placeholder: 'https://api.example.com/health' } },
+  KEYWORD: { label: 'Page contains text', target: { label: 'URL', placeholder: 'https://shop.example.com' } },
+  JSON: { label: 'JSON value', target: { label: 'URL', placeholder: 'https://api.example.com/status.json' } },
+  TCP: { label: 'TCP port', target: { label: 'Host and port', placeholder: 'db.example.com:5432' } },
+  DNS: { label: 'DNS record', target: { label: 'Hostname', placeholder: 'example.com' } },
+  TLS: { label: 'TLS certificate', target: { label: 'HTTPS URL', placeholder: 'https://example.com' } },
+  HEARTBEAT: { label: 'Heartbeat (cron job)' },
+}
+
+const HTTP_TYPES: MonitorType[] = ['HTTP', 'KEYWORD', 'JSON']
+
 interface FormValues {
   name: string
+  type: MonitorType
+  groupName: string
+  keyword: string
+  jsonPath: string
+  jsonExpected: string
+  dnsRecordType: DnsRecordType
+  dnsExpected: string
+  tlsMinDays: string
   url: string
   method: MonitorMethod
   intervalSeconds: string
@@ -21,6 +51,14 @@ interface FormValues {
 
 const DEFAULTS: FormValues = {
   name: '',
+  type: 'HTTP',
+  groupName: '',
+  keyword: '',
+  jsonPath: '',
+  jsonExpected: '',
+  dnsRecordType: 'A',
+  dnsExpected: '',
+  tlsMinDays: '14',
   url: '',
   method: 'GET',
   intervalSeconds: '60',
@@ -35,6 +73,14 @@ const DEFAULTS: FormValues = {
 function fromMonitor(m: Monitor): FormValues {
   return {
     name: m.name,
+    type: m.type,
+    groupName: m.groupName ?? '',
+    keyword: m.keyword ?? '',
+    jsonPath: m.jsonPath ?? '',
+    jsonExpected: m.jsonExpected ?? '',
+    dnsRecordType: m.dnsRecordType ?? 'A',
+    dnsExpected: m.dnsExpected ?? '',
+    tlsMinDays: String(m.tlsMinDays ?? 14),
     url: m.url,
     method: m.method,
     intervalSeconds: String(m.intervalSeconds),
@@ -52,7 +98,14 @@ function toInput(v: FormValues): MonitorInput {
   const webhookUrl = v.webhookUrl.trim()
   return {
     name: v.name,
-    url: v.url,
+    type: v.type,
+    url: v.type === 'HEARTBEAT' ? '' : v.url,
+    groupName: v.groupName.trim() || null,
+    // Only the settings of the chosen type are sent.
+    ...(v.type === 'KEYWORD' && { keyword: v.keyword }),
+    ...(v.type === 'JSON' && { jsonPath: v.jsonPath, jsonExpected: v.jsonExpected }),
+    ...(v.type === 'DNS' && { dnsRecordType: v.dnsRecordType, dnsExpected: v.dnsExpected.trim() || null }),
+    ...(v.type === 'TLS' && { tlsMinDays: Number(v.tlsMinDays) }),
     method: v.method,
     intervalSeconds: Number(v.intervalSeconds),
     timeoutMs: Number(v.timeoutMs),
@@ -106,6 +159,8 @@ export function MonitorForm({
     })
   }
 
+  const target = TYPE_INFO[values.type].target
+
   const errors = mutation.error instanceof ApiError ? mutation.error.messages : mutation.error ? [mutation.error.message] : []
 
   return (
@@ -127,7 +182,7 @@ export function MonitorForm({
             {monitor ? 'Edit monitor' : 'Add monitor'}
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
-            PulseBoard requests this URL on a schedule and records whether it answered in time.
+            PulseBoard checks the target on a schedule and records whether it answered in time.
           </p>
         </div>
 
@@ -156,42 +211,173 @@ export function MonitorForm({
           )}
         </Field>
 
-        <div className="grid grid-cols-[1fr_6rem] gap-3">
-          <Field label="URL">
-            {(id) => (
-              <input
-                id={id}
-                name="url"
-                inputMode="url"
-                value={values.url}
-                onChange={(e) => set('url', e.target.value)}
-                placeholder="https://api.example.com/health"
-                className={inputClass}
-              />
-            )}
-          </Field>
-          <Field label="Method">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Check type">
             {(id) => (
               <select
                 id={id}
-                name="method"
-                value={values.method}
-                onChange={(e) => set('method', e.target.value as MonitorMethod)}
+                name="type"
+                value={values.type}
+                onChange={(e) => set('type', e.target.value as MonitorType)}
                 className={inputClass}
               >
-                {MONITOR_METHODS.map((m) => (
-                  <option key={m}>{m}</option>
+                {MONITOR_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {TYPE_INFO[t].label}
+                  </option>
                 ))}
               </select>
             )}
           </Field>
+          <Field label="Group (optional)">
+            {(id) => (
+              <input
+                id={id}
+                name="groupName"
+                value={values.groupName}
+                onChange={(e) => set('groupName', e.target.value)}
+                placeholder="Payments"
+                className={inputClass}
+              />
+            )}
+          </Field>
         </div>
 
+        {target ? (
+          <div className={values.type === 'HTTP' ? 'grid grid-cols-[1fr_6rem] gap-3' : ''}>
+            <Field label={target.label}>
+              {(id) => (
+                <input
+                  id={id}
+                  name="url"
+                  inputMode="url"
+                  value={values.url}
+                  onChange={(e) => set('url', e.target.value)}
+                  placeholder={target.placeholder}
+                  className={inputClass}
+                />
+              )}
+            </Field>
+            {values.type === 'HTTP' && (
+              <Field label="Method">
+                {(id) => (
+                  <select
+                    id={id}
+                    name="method"
+                    value={values.method}
+                    onChange={(e) => set('method', e.target.value as MonitorMethod)}
+                    className={inputClass}
+                  >
+                    {MONITOR_METHODS.map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+            )}
+          </div>
+        ) : (
+          <p className="rounded-lg bg-black/[0.03] p-3 text-sm text-ink-muted">
+            Your job calls a secret ping URL each time it runs, and the monitor goes down when the
+            pings stop. After saving, open the monitor to copy its ping URL.
+          </p>
+        )}
+
+        {values.type === 'KEYWORD' && (
+          <Field label="Text the page must contain">
+            {(id) => (
+              <input
+                id={id}
+                name="keyword"
+                value={values.keyword}
+                onChange={(e) => set('keyword', e.target.value)}
+                placeholder="Add to cart"
+                className={inputClass}
+              />
+            )}
+          </Field>
+        )}
+
+        {values.type === 'JSON' && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="JSON path">
+              {(id) => (
+                <input
+                  id={id}
+                  name="jsonPath"
+                  value={values.jsonPath}
+                  onChange={(e) => set('jsonPath', e.target.value)}
+                  placeholder="status.indicator"
+                  className={inputClass}
+                />
+              )}
+            </Field>
+            <Field label="Expected value">
+              {(id) => (
+                <input
+                  id={id}
+                  name="jsonExpected"
+                  value={values.jsonExpected}
+                  onChange={(e) => set('jsonExpected', e.target.value)}
+                  placeholder="none"
+                  className={inputClass}
+                />
+              )}
+            </Field>
+          </div>
+        )}
+
+        {values.type === 'DNS' && (
+          <div className="grid grid-cols-[6rem_1fr] gap-3">
+            <Field label="Record">
+              {(id) => (
+                <select
+                  id={id}
+                  name="dnsRecordType"
+                  value={values.dnsRecordType}
+                  onChange={(e) => set('dnsRecordType', e.target.value as DnsRecordType)}
+                  className={inputClass}
+                >
+                  {DNS_RECORD_TYPES.map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Expected answer (optional)">
+              {(id) => (
+                <input
+                  id={id}
+                  name="dnsExpected"
+                  value={values.dnsExpected}
+                  onChange={(e) => set('dnsExpected', e.target.value)}
+                  placeholder="Any answer"
+                  className={inputClass}
+                />
+              )}
+            </Field>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-3">
-          <NumberField label="Check every (seconds)" name="intervalSeconds" min={10} max={3600} value={values.intervalSeconds} onChange={(v) => set('intervalSeconds', v)} />
-          <NumberField label="Timeout (ms)" name="timeoutMs" min={1000} max={30000} step={500} value={values.timeoutMs} onChange={(v) => set('timeoutMs', v)} />
+          <NumberField
+            label={values.type === 'HEARTBEAT' ? 'Expected every (seconds)' : 'Check every (seconds)'}
+            name="intervalSeconds"
+            min={10}
+            max={86400}
+            value={values.intervalSeconds}
+            onChange={(v) => set('intervalSeconds', v)}
+          />
+          {values.type !== 'HEARTBEAT' && (
+            <NumberField label="Timeout (ms)" name="timeoutMs" min={1000} max={30000} step={500} value={values.timeoutMs} onChange={(v) => set('timeoutMs', v)} />
+          )}
           <NumberField label="Failures before down" name="failureThreshold" min={1} max={10} value={values.failureThreshold} onChange={(v) => set('failureThreshold', v)} />
-          <NumberField label="Expected status" name="expectedStatus" min={100} max={599} placeholder="Any below 400" value={values.expectedStatus} onChange={(v) => set('expectedStatus', v)} />
+          {HTTP_TYPES.includes(values.type) && (
+            <NumberField label="Expected status" name="expectedStatus" min={100} max={599} placeholder="Any below 400" value={values.expectedStatus} onChange={(v) => set('expectedStatus', v)} />
+          )}
+          {values.type === 'TLS' && (
+            <NumberField label="Warn when fewer days left" name="tlsMinDays" min={1} max={365} value={values.tlsMinDays} onChange={(v) => set('tlsMinDays', v)} />
+          )}
         </div>
 
         <label className="flex items-center gap-2 text-sm">

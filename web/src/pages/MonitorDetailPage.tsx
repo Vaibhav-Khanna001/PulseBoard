@@ -6,6 +6,7 @@ import {
   useCheckNow,
   useChecks,
   useDeleteMonitor,
+  useHeartbeat,
   useIncidents,
   useMonitor,
   useSendTestAlert,
@@ -20,6 +21,7 @@ import { StatTile } from '../components/StatTile.tsx'
 import { StatusBadge, StatusDot } from '../components/StatusBadge.tsx'
 import {
   alertChannelLabel,
+  describeTarget,
   formatDateTime,
   formatDuration,
   formatInterval,
@@ -86,6 +88,59 @@ function MonitorDetail({ monitor, stale }: { monitor: Monitor; stale: boolean })
   )
 }
 
+const HTTP_STATUS_TYPES: Monitor['type'][] = ['HTTP', 'KEYWORD', 'JSON']
+
+/** The settings line under the title: only what applies to this monitor's type. */
+function monitorDetails(m: Monitor, now: number): string[] {
+  const failures = `${m.failureThreshold} ${m.failureThreshold === 1 ? 'failure' : 'failures'}`
+  const details = [
+    m.type === 'HEARTBEAT'
+      ? `expected every ${formatInterval(m.intervalSeconds)}, last ping ${timeAgo(m.lastHeartbeatAt, now)}`
+      : `every ${formatInterval(m.intervalSeconds)}, timeout ${formatMs(m.timeoutMs)}`,
+    `down after ${failures}`,
+  ]
+  if (HTTP_STATUS_TYPES.includes(m.type)) details.push(`expects ${m.expectedStatus ?? 'any status below 400'}`)
+  if (m.type === 'KEYWORD' && m.keyword) details.push(`body contains "${m.keyword}"`)
+  if (m.type === 'JSON' && m.jsonPath) details.push(`${m.jsonPath} must be "${m.jsonExpected ?? ''}"`)
+  if (m.type === 'DNS' && m.dnsExpected) details.push(`answer must include ${m.dnsExpected}`)
+  if (m.type === 'TLS') {
+    details.push(`down under ${m.tlsMinDays ?? 14} days left`)
+    if (m.certExpiresAt) {
+      const days = Math.floor((new Date(m.certExpiresAt).getTime() - now) / 86_400_000)
+      details.push(`certificate expires in ${days} ${days === 1 ? 'day' : 'days'} (${formatDateTime(m.certExpiresAt)})`)
+    }
+  }
+  details.push(
+    m.isPublic ? 'public' : 'private',
+    m.alertChannel ? `alerts to ${alertChannelLabel(m.alertChannel)}` : 'no alerts',
+    `last checked ${timeAgo(m.lastCheckedAt, now)}`,
+  )
+  return details.map((d, i) => (i === 0 ? d[0].toUpperCase() + d.slice(1) : d))
+}
+
+/** Admin only: the URL a cron job or worker calls to say it is still alive. */
+function HeartbeatPanel({ monitorId }: { monitorId: string }) {
+  const heartbeat = useHeartbeat(monitorId, true)
+  const url = heartbeat.data ? `${window.location.origin}${heartbeat.data.path}` : null
+  return (
+    <div className="mt-4 rounded-lg bg-page px-3 py-2 text-sm">
+      <p className="font-medium">Ping URL</p>
+      {heartbeat.isError ? (
+        <p role="alert" className="mt-1">{errorMessage(heartbeat.error)}</p>
+      ) : url === null ? (
+        <p className="mt-1 text-ink-muted">Loading…</p>
+      ) : (
+        <>
+          <p className="mt-1 text-ink-muted">Call it from your job after each successful run. Keep it secret: anyone with it can send pings.</p>
+          <code className="mt-2 block overflow-x-auto whitespace-nowrap rounded bg-surface px-2 py-1 text-xs" data-testid="heartbeat-url">
+            curl -fsS -X POST {url}
+          </code>
+        </>
+      )}
+    </div>
+  )
+}
+
 function Header({ monitor, now }: { monitor: Monitor; now: number }) {
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
@@ -112,21 +167,19 @@ function Header({ monitor, now }: { monitor: Monitor; now: number }) {
             <h1 className="text-2xl font-semibold tracking-tight">{monitor.name}</h1>
             <StatusBadge status={monitor.status} />
           </div>
-          <a
-            href={monitor.url}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-1 block truncate text-sm text-ink-muted underline-offset-4 hover:text-ink hover:underline"
-          >
-            {monitor.method} {monitor.url}
-          </a>
-          <p className="mt-2 text-sm text-ink-muted">
-            Every {formatInterval(monitor.intervalSeconds)} · timeout {formatMs(monitor.timeoutMs)} · down after{' '}
-            {monitor.failureThreshold} {monitor.failureThreshold === 1 ? 'failure' : 'failures'} · expects{' '}
-            {monitor.expectedStatus ?? 'any status below 400'} · {monitor.isPublic ? 'public' : 'private'} ·{' '}
-            {monitor.alertChannel ? `alerts to ${alertChannelLabel(monitor.alertChannel)}` : 'no alerts'} · last
-            checked {timeAgo(monitor.lastCheckedAt, now)}
-          </p>
+          {/^https?:\/\//.test(monitor.url) ? (
+            <a
+              href={monitor.url}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-1 block truncate text-sm text-ink-muted underline-offset-4 hover:text-ink hover:underline"
+            >
+              {monitor.type === 'HTTP' ? `${monitor.method} ${monitor.url}` : `${describeTarget(monitor)}: ${monitor.url}`}
+            </a>
+          ) : (
+            <p className="mt-1 truncate text-sm text-ink-muted">{describeTarget(monitor)}</p>
+          )}
+          <p className="mt-2 text-sm text-ink-muted">{monitorDetails(monitor, now).join(' · ')}</p>
         </div>
 
         {canEdit && (
@@ -192,6 +245,8 @@ function Header({ monitor, now }: { monitor: Monitor; now: number }) {
           {errorMessage(actionError)}
         </p>
       )}
+
+      {monitor.type === 'HEARTBEAT' && canEdit && <HeartbeatPanel monitorId={monitor.id} />}
 
       {editing && canEdit && <MonitorForm monitor={monitor} onClose={() => setEditing(false)} />}
     </section>
