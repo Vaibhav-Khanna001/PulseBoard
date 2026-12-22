@@ -1,15 +1,13 @@
 import { useStatus } from '../api/hooks.ts'
 import type { OverallStatus, StatusPage as StatusPageData } from '../api/types.ts'
 import { Logo } from '../components/Logo.tsx'
+import { DailyUptimeBar } from '../components/DailyUptimeBar.tsx'
 import { Skeleton } from '../components/QueryState.tsx'
 import { StatusDot } from '../components/StatusBadge.tsx'
-import { UptimeBar } from '../components/UptimeBar.tsx'
 import { WakeUpNotice } from '../components/WakeUpNotice.tsx'
 import { formatPct, timeAgo } from '../lib/format.ts'
 import { STATUS_LABEL } from '../lib/status.ts'
 import { useNow } from '../lib/useNow.ts'
-
-export const STATUS_SLOTS = 60
 
 const BANNER: Record<OverallStatus, { title: string; className: string; icon: 'check' | 'alert' }> = {
   OPERATIONAL: { title: 'All systems operational', className: 'bg-up text-white', icon: 'check' },
@@ -119,7 +117,7 @@ function Services({ data }: { data: StatusPageData }) {
     <section aria-label="Services" className="rounded-xl border border-black/10 bg-surface">
       <div className="flex items-baseline justify-between border-b border-black/10 px-5 py-3">
         <h2 className="font-semibold">Services</h2>
-        <p className="text-xs text-ink-muted">Last {STATUS_SLOTS} checks per service</p>
+        <p className="text-xs text-ink-muted">Daily uptime over the last 90 days (UTC)</p>
       </div>
       <ul>
         {data.monitors.map((m) => (
@@ -127,7 +125,7 @@ function Services({ data }: { data: StatusPageData }) {
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
               <h3 className="font-medium">{m.name}</h3>
               <p className="flex items-center gap-3 text-sm">
-                <span className="tabular-nums text-ink-muted">{formatPct(m.uptime24h)} uptime (24h)</span>
+                <span className="tabular-nums text-ink-muted">{formatPct(m.uptime90d)} uptime (90 days)</span>
                 <span className="inline-flex items-center gap-1.5 font-medium" data-status={m.status}>
                   <StatusDot status={m.status} pulse />
                   {STATUS_LABEL[m.status]}
@@ -135,19 +133,20 @@ function Services({ data }: { data: StatusPageData }) {
               </p>
             </div>
             <div className="mt-3">
-              <UptimeBar values={m.recent} slots={STATUS_SLOTS} height="h-8" />
+              <DailyUptimeBar days={m.days} />
             </div>
           </li>
         ))}
       </ul>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-black/10 px-5 py-3 text-xs text-ink-muted">
-        <span>← Older</span>
-        <span className="flex items-center gap-4">
-          <Swatch className="bg-up" label="Up" />
-          <Swatch className="bg-down" label="Down" />
+        <span>90 days ago</span>
+        <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <Swatch className="bg-up" label="99.9% or more" />
+          <Swatch className="bg-paused" label="99% or more" />
+          <Swatch className="bg-down" label="Below 99%" />
           <Swatch className="bg-no-data" label="No data" />
         </span>
-        <span>Latest →</span>
+        <span>Today</span>
       </div>
     </section>
   )

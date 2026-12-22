@@ -12,7 +12,9 @@ export type DnsRecordType = (typeof DNS_RECORD_TYPES)[number]
 export const MONITOR_METHODS = ['GET', 'HEAD'] as const
 export type MonitorMethod = (typeof MONITOR_METHODS)[number]
 
-export const STATS_RANGES = ['1h', '24h', '7d'] as const
+export const STATS_RANGES = ['1h', '24h', '7d', '30d', '90d'] as const
+/** Ranges the API serves from hourly roll-ups; their p95 is estimated from histograms. */
+export const ROLLUP_RANGES: readonly StatsRange[] = ['30d', '90d']
 export type StatsRange = (typeof STATS_RANGES)[number]
 
 export type OverallStatus = 'OPERATIONAL' | 'PARTIAL_OUTAGE' | 'MAJOR_OUTAGE'
@@ -100,6 +102,15 @@ export interface StatusPageMonitor {
   status: MonitorStatus
   uptime24h: number | null
   recent: boolean[]
+  uptime90d: number | null
+  /** The last 90 UTC days, oldest first; today last. */
+  days: DailyUptime[]
+}
+
+export interface DailyUptime {
+  /** UTC day, YYYY-MM-DD. */
+  date: string
+  uptimePct: number | null
 }
 
 export interface StatusPage {

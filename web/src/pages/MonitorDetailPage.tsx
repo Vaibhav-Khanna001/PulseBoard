@@ -13,7 +13,7 @@ import {
   useStats,
   useUpdateMonitor,
 } from '../api/hooks.ts'
-import { STATS_RANGES, type Monitor, type StatsRange } from '../api/types.ts'
+import { ROLLUP_RANGES, STATS_RANGES, type Monitor, type StatsRange } from '../api/types.ts'
 import { LatencyChart } from '../components/LatencyChart.tsx'
 import { MonitorForm } from '../components/MonitorForm.tsx'
 import { EmptyState, ErrorPanel, Skeleton } from '../components/QueryState.tsx'
@@ -84,6 +84,7 @@ function MonitorDetail({ monitor, stale }: { monitor: Monitor; stale: boolean })
 
       <IncidentsSection id={monitor.id} now={now} />
       <ChecksSection id={monitor.id} />
+      {monitor.isPublic && monitor.isActive && <BadgeSection monitor={monitor} />}
     </div>
   )
 }
@@ -296,7 +297,11 @@ function StatsSection({ id, range, now }: { id: string; range: StatsRange; now: 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatTile label="Uptime" value={formatPct(s.uptimePct)} hint={`last ${s.range}`} />
         <StatTile label="Avg response" value={formatMs(s.avgMs)} hint="successful checks" />
-        <StatTile label="P95 response" value={formatMs(s.p95Ms)} hint="95% were faster" />
+        <StatTile
+          label="P95 response"
+          value={formatMs(s.p95Ms)}
+          hint={ROLLUP_RANGES.includes(s.range) ? 'estimated from hourly histograms' : '95% were faster'}
+        />
         <StatTile label="Checks" value={s.totalChecks.toLocaleString()} hint={`last ${s.range}`} />
       </div>
       <Card title="Response time" subtitle="Average of successful checks. A gap means no check succeeded in that period, or none ran.">
@@ -373,6 +378,32 @@ function ChecksSection({ id }: { id: string }) {
           ))}
         </Table>
       )}
+    </Card>
+  )
+}
+
+/** Embeddable SVG badges: shown for public, active monitors, the only ones the API serves badges for. */
+function BadgeSection({ monitor }: { monitor: Monitor }) {
+  const origin = window.location.origin
+  const badges = [
+    { label: 'Status', path: `/api/badges/${monitor.id}/status.svg` },
+    { label: 'Uptime, 30 days', path: `/api/badges/${monitor.id}/uptime.svg?range=30d` },
+  ]
+  return (
+    <Card title="Embed a badge" subtitle="Markdown for a README or wiki. Badges refresh every minute and link to the status page.">
+      <ul className="space-y-4">
+        {badges.map((b) => (
+          <li key={b.path} className="space-y-2">
+            <div className="flex items-center gap-3 text-sm">
+              <span className="w-32 shrink-0 text-ink-muted">{b.label}</span>
+              <img src={b.path} alt={`${monitor.name} ${b.label.toLowerCase()} badge`} height={20} />
+            </div>
+            <code className="block overflow-x-auto whitespace-nowrap rounded bg-page px-2 py-1 text-xs">
+              {`[![${monitor.name}](${origin}${b.path})](${origin}/status)`}
+            </code>
+          </li>
+        ))}
+      </ul>
     </Card>
   )
 }

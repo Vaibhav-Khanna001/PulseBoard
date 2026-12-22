@@ -8,9 +8,17 @@ const GRID = '#e7e7e7'
 const AXIS_TEXT = '#666666'
 const CROSSHAIR = '#c2c2c2'
 
-const WINDOW_MS: Record<StatsRange, number> = { '1h': 3_600_000, '24h': 86_400_000, '7d': 604_800_000 }
-const BUCKET_LABEL: Record<StatsRange, string> = { '1h': 'minute', '24h': '15 minutes', '7d': '2 hours' }
-const BUCKET_MS: Record<StatsRange, number> = { '1h': 60_000, '24h': 900_000, '7d': 7_200_000 }
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+const WINDOW_MS: Record<StatsRange, number> = { '1h': HOUR, '24h': DAY, '7d': 7 * DAY, '30d': 30 * DAY, '90d': 90 * DAY }
+const BUCKET_LABEL: Record<StatsRange, string> = {
+  '1h': 'minute',
+  '24h': '15 minutes',
+  '7d': '2 hours',
+  '30d': '6 hours',
+  '90d': 'day',
+}
+const BUCKET_MS: Record<StatsRange, number> = { '1h': 60_000, '24h': HOUR / 4, '7d': 2 * HOUR, '30d': 6 * HOUR, '90d': DAY }
 
 interface Point {
   t: number
@@ -36,7 +44,15 @@ function withGaps(points: Point[], stepMs: number): Point[] {
 
 const tickTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
 const tickDay = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric' })
-const tooltipTime = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+const tickDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+const TICK_FORMAT: Record<StatsRange, Intl.DateTimeFormat> = {
+  '1h': tickTime,
+  '24h': tickTime,
+  '7d': tickDay,
+  '30d': tickDate,
+  '90d': tickDate,
+}
+const tooltipTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 /**
  * Average response time per bucket, for successful checks only. Buckets where
@@ -56,7 +72,7 @@ export function LatencyChart({
   now: number
 }) {
   const data: Point[] = series.map((p) => ({ t: Date.parse(p.bucket), avgMs: p.avgMs, uptimePct: p.uptimePct, checks: p.checks }))
-  const format = range === '7d' ? tickDay : tickTime
+  const format = TICK_FORMAT[range]
 
   return (
     <figure>
