@@ -68,6 +68,29 @@ export class IncidentDto {
   updates: IncidentUpdate[];
 }
 
+/** An incident as the public sees it: no cause, which can name internal hosts. */
+export class PublicIncidentDto {
+  id: string;
+  monitorName: string;
+  @ApiProperty({ type: 'string', nullable: true })
+  groupName: string | null;
+  startedAt: Date;
+  @ApiProperty({ type: 'string', format: 'date-time', nullable: true })
+  resolvedAt: Date | null;
+  @ApiProperty({ type: 'integer' })
+  durationSeconds: number;
+  @ApiProperty({ type: [IncidentUpdate] })
+  updates: IncidentUpdate[];
+}
+
+export class IncidentHistoryDto {
+  /** Newest first. */
+  incidents: PublicIncidentDto[];
+  /** Pass as `before` for the next page; null on the last page. */
+  @ApiProperty({ type: 'string', format: 'date-time', nullable: true })
+  nextBefore: string | null;
+}
+
 export class DailyUptimeDto {
   /** UTC day, YYYY-MM-DD. */
   date: string;

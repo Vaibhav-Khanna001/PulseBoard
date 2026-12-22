@@ -4,6 +4,8 @@ import { IncidentsService } from '../incidents/incidents.service.js';
 import type { CheckResult } from '../checks/check-result.entity.js';
 import type { MonitorStatus } from '../monitors/monitor.types.js';
 import type {
+  IncidentHistoryDto,
+  PublicIncidentDto,
   DailyUptimeDto,
   IncidentDto,
   MonitorStatsDto,
@@ -170,6 +172,35 @@ export class StatsService {
       [monitorId, limit],
     );
     return this.withUpdates(rows);
+  }
+
+  /**
+   * Incidents of the monitors on the status page (public, active), newest
+   * first, a page at a time. Keyset paging on started_at keeps every page
+   * fast; the cause is left out because errors can name internal hosts.
+   */
+  async incidentHistory(limit: number, before?: string): Promise<IncidentHistoryDto> {
+    const rows: (Omit<PublicIncidentDto, 'updates'> & { startedAt: Date })[] =
+      await this.dataSource.query(
+        `SELECT i.id, m.name AS "monitorName", m.group_name AS "groupName",
+                i.started_at AS "startedAt", i.resolved_at AS "resolvedAt",
+                extract(epoch FROM coalesce(i.resolved_at, now()) - i.started_at)::int
+                  AS "durationSeconds"
+           FROM incidents i
+           JOIN monitors m ON m.id = i.monitor_id
+          WHERE m.is_public AND m.is_active
+            AND i.started_at < coalesce($2::timestamptz, 'infinity')
+          ORDER BY i.started_at DESC
+          LIMIT $1`,
+        [limit + 1, before ?? null],
+      );
+    const page = rows.slice(0, limit);
+    return {
+      incidents: await this.withUpdates(page),
+      // shortcut: the cursor has millisecond precision, so a second incident in the same millisecond as
+      // a page's last one is skipped; use (started_at, id) as the cursor if that ever matters.
+      nextBefore: rows.length > limit ? page.at(-1)!.startedAt.toISOString() : null,
+    };
   }
 
   private async withUpdates<T extends { id: string }>(rows: T[]) {

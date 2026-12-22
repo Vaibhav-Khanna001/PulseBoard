@@ -8,6 +8,8 @@ import { Monitor } from '../monitors/monitor.entity.js';
 @Index('uq_open_incident', ['monitorId'], { unique: true, where: '"resolved_at" IS NULL' })
 // Serves the incident history query and the foreign key's cascade deletes.
 @Index('idx_incidents_monitor_started', ['monitorId', 'startedAt'])
+// Serves the public incident history, newest first across monitors.
+@Index('idx_incidents_started', ['startedAt'])
 export class Incident {
   @PrimaryGeneratedColumn('uuid')
   id: string;

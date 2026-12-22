@@ -10,6 +10,7 @@ import { ChecksModule } from '../src/checks/checks.module.js';
 import { createDataSource, typeOrmOptions } from '../src/database.config.js';
 import { Incident } from '../src/incidents/incident.entity.js';
 import { IncidentsModule } from '../src/incidents/incidents.module.js';
+import { IncidentsService } from '../src/incidents/incidents.service.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
 import type { MonitorStatus } from '../src/monitors/monitor.types.js';
 import { RollupService } from '../src/stats/rollup.service.js';
@@ -336,6 +337,38 @@ describe('StatsService (PostgreSQL)', () => {
         ['Web', web2.id],
         [null, loose.id],
       ]);
+    });
+
+    it('pages public incidents newest first, with updates and without causes', async () => {
+      const shown = await createMonitor('history', { groupName: 'Web' });
+      const hidden = await createMonitor('history-private', { isPublic: false });
+      const incidents = dataSource.getRepository(Incident);
+      const [old, mid, recent] = await incidents.save(
+        [30, 20, 10].map((m) => ({
+          monitorId: shown.id,
+          startedAt: minutesAgo(m),
+          resolvedAt: m > 10 ? minutesAgo(m - 1) : null, // one open incident per monitor
+          cause: 'ECONNREFUSED 10.0.0.5:5432',
+        })),
+      );
+      await incidents.save({ monitorId: hidden.id, startedAt: minutesAgo(5), cause: 'x' });
+      await moduleRef.get(IncidentsService).addUpdate(mid.id, {
+        status: 'IDENTIFIED',
+        message: 'Database failover.',
+      });
+
+      const first = await stats.incidentHistory(2);
+      expect(first.incidents.map((i) => i.id)).toEqual([recent.id, mid.id]);
+      expect(first.incidents[1]).toMatchObject({
+        monitorName: shown.name,
+        groupName: 'Web',
+        updates: [expect.objectContaining({ status: 'IDENTIFIED', message: 'Database failover.' })],
+      });
+      expect(JSON.stringify(first)).not.toMatch(/ECONNREFUSED|cause/);
+      expect(first.nextBefore).toBe(mid.startedAt.toISOString());
+
+      const second = await stats.incidentHistory(2, first.nextBefore!);
+      expect(second).toMatchObject({ incidents: [{ id: old.id }], nextBefore: null });
     });
 
     it.each<[MonitorStatus[], string]>([
