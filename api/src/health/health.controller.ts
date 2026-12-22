@@ -1,8 +1,10 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { ApiOkResponse, ApiServiceUnavailableResponse, ApiTags } from '@nestjs/swagger';
+import { SkipThrottle } from '@nestjs/throttler';
 import { DataSource } from 'typeorm';
 
 @ApiTags('health')
+@SkipThrottle() // polled by Docker's and Render's health checks
 @Controller('health')
 export class HealthController {
   constructor(private readonly dataSource: DataSource) {}

@@ -282,6 +282,7 @@ The dev servers and the full Docker stack can run at the same time: in Docker th
 | `DATABASE_URL` | `postgres://pulse:pulse@localhost:5433/pulseboard` | Used by the API in local development; Compose overrides it with the `db` host |
 | `PORT` | `3000` | API port. In Docker the API is not published on the host; it is reached through nginx at `/api` |
 | `DEMO_MODE` | `true` | Seeds demo monitors and enables the `/api/demo/*` endpoints |
+| `RATE_LIMIT_PER_MINUTE` | `600` | API requests allowed per client IP per minute; over it, 429. The health check is exempt |
 | `WEB_PORT` | `8080` | Host port for the Docker stack (nginx) |
 | `ADMIN_PASSWORD` | unset | When set, every change needs this password (via `/api/auth/login`); reads stay public. Unset means anyone can make changes |
 | `BLOCK_PRIVATE_URLS` | `false` | `true` refuses monitor and webhook URLs that resolve to private, loopback or link-local addresses. Turn it on for any public deployment |

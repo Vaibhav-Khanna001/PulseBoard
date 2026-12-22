@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConditionalModule, ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module.js';
 import { ChecksModule } from './checks/checks.module.js';
@@ -24,6 +26,14 @@ import { StatsModule } from './stats/stats.module.js';
       dataSourceFactory: createDataSource,
     }),
     ScheduleModule.forRoot(),
+    // Per client IP, across all routes. shortcut: counts are kept in memory per replica,
+    // so N replicas allow N times the limit; use shared storage (Redis) if that matters.
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => [
+        { ttl: 60_000, limit: Number(config.get('RATE_LIMIT_PER_MINUTE') ?? 600) },
+      ],
+    }),
 
     MonitorsModule,
     ChecksModule,
@@ -36,5 +46,6 @@ import { StatsModule } from './stats/stats.module.js';
     // Simulated services and seed data, only when DEMO_MODE=true.
     ConditionalModule.registerWhen(DemoModule, (env) => env.DEMO_MODE === 'true'),
   ],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

@@ -1,6 +1,8 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import type { Application } from 'express';
+import helmet from 'helmet';
 import { requestLogging } from './common/request-logging.js';
 
 /**
@@ -14,6 +16,14 @@ export function configureApp(app: INestApplication): void {
 
   // A request ID on every response, and one structured log line per request.
   app.use(requestLogging);
+
+  // Standard security headers (nosniff, frame-ancestors, HSTS, a CSP for Swagger UI...).
+  app.use(helmet());
+
+  // The API always sits behind a proxy (nginx, Render), so the client's IP, used by the
+  // rate limiter, comes from X-Forwarded-For. shortcut: a client can spoof that header
+  // to dodge the limit; trust only the known proxy hop count if abuse appears.
+  (app.getHttpAdapter().getInstance() as Application).set('trust proxy', true);
 
   // Every request body and query is validated against its DTO:
   // unknown fields are rejected (400) and values are converted to their declared types.

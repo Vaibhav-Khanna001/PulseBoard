@@ -29,6 +29,8 @@ export function requestLogging(req: Request, res: Response, next: NextFunction):
       (performance.now() - started) / 1000,
     );
     if (res.statusCode < 400 && QUIET_PATHS.has(path)) return;
+    // The simulated services fail on purpose every few seconds; logging them is noise.
+    if (path.startsWith('/api/demo/')) return;
     const fields = {
       requestId,
       method: req.method,
