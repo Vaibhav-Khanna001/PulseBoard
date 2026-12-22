@@ -24,6 +24,21 @@ test('public status page shows a banner and hides private monitors', async ({ pa
   await expect(page.getByText(/All systems operational|Partial outage|Major outage/)).toBeVisible()
   await expect(page.getByText('Payments API (demo)')).toBeVisible()
   await expect(page.getByText('Legacy reports (demo)')).toHaveCount(0)
+  // 90 daily segments per service, today last.
+  const payments = page.locator('[data-monitor-row="Payments API (demo)"]')
+  await expect(payments.locator('[data-day]')).toHaveCount(90)
+  await expect(payments.locator('[data-day]').last()).toHaveAttribute('title', /uptime|no data/)
+})
+
+test('detail page offers 90 days of history and a working badge', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('link', { name: /Payments API \(demo\)/ }).click()
+  await page.getByRole('button', { name: '90d', exact: true }).click()
+  await expect(page).toHaveURL(/range=90d/)
+  await expect(page.getByText('estimated from hourly histograms')).toBeVisible()
+  const badge = page.getByRole('img', { name: /status badge/ })
+  await expect(badge).toBeVisible()
+  expect(await badge.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
 })
 
 test('unknown pages show a not-found message', async ({ page }) => {
