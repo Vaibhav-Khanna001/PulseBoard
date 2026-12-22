@@ -3,6 +3,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import { Incident } from '../incidents/incident.entity.js';
+import { IN_MAINTENANCE_SQL } from '../maintenance/maintenance.service.js';
 import { StatsService } from '../stats/stats.service.js';
 import { CreateMonitorDto } from './dto/create-monitor.dto.js';
 import type { MonitorListItemDto } from './dto/monitor-list-item.dto.js';
@@ -130,8 +131,8 @@ export class MonitorsService {
       `UPDATE monitors m
           SET next_check_at = now() + make_interval(secs => m.interval_seconds)
         WHERE m.id IN (
-              SELECT id FROM monitors
-               WHERE is_active AND next_check_at <= now()
+              SELECT id FROM monitors m
+               WHERE is_active AND next_check_at <= now() AND NOT ${IN_MAINTENANCE_SQL}
                ORDER BY next_check_at
                LIMIT $1
                FOR UPDATE SKIP LOCKED)

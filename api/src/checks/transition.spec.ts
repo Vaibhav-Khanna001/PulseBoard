@@ -94,6 +94,17 @@ describe('evaluateTransition', () => {
     });
   });
 
+  it.each([true, false])('never changes a monitor in maintenance (check succeeded: %s)', (isUp) => {
+    // A check that was already running when the window started.
+    const inMaintenance = monitor({ status: 'MAINTENANCE', consecutiveFailures: 1 });
+    expect(evaluateTransition(inMaintenance, isUp)).toEqual({
+      status: 'MAINTENANCE',
+      consecutiveFailures: 1,
+      consecutiveSlow: 0,
+      incident: 'NONE',
+    });
+  });
+
   it('opens exactly one incident over a run of failures, then resolves it once', () => {
     let state = monitor();
     const actions: string[] = [];

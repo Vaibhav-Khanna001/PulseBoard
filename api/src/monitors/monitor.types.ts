@@ -2,7 +2,15 @@
 // so the same values drive the DB enum, DTO validation and type checking.
 
 // DEGRADED: up, but slower than the monitor's degraded threshold for several checks in a row.
-export const MONITOR_STATUSES = ['PENDING', 'UP', 'DEGRADED', 'DOWN', 'PAUSED'] as const;
+// MAINTENANCE: inside a maintenance window; not checked, no incidents or alerts.
+export const MONITOR_STATUSES = [
+  'PENDING',
+  'UP',
+  'DEGRADED',
+  'DOWN',
+  'PAUSED',
+  'MAINTENANCE',
+] as const;
 export type MonitorStatus = (typeof MONITOR_STATUSES)[number];
 
 /**

@@ -29,7 +29,8 @@ export interface TransitionResult {
  *   success makes it UP. A failure leaves the slow count alone, so a blip
  *   does not bounce a degraded monitor to UP and back. DEGRADED never opens
  *   an incident: the service still answers.
- * - PAUSED monitors are never changed by a check result.
+ * - PAUSED and MAINTENANCE monitors are never changed by a check result (a
+ *   check may still be in flight when a maintenance window starts).
  */
 export function evaluateTransition(
   m: TransitionInput,
@@ -40,7 +41,9 @@ export function evaluateTransition(
     consecutiveFailures: m.consecutiveFailures,
     consecutiveSlow: m.consecutiveSlow,
   };
-  if (m.status === 'PAUSED') return { status: 'PAUSED', ...unchanged, incident: 'NONE' };
+  if (m.status === 'PAUSED' || m.status === 'MAINTENANCE') {
+    return { status: m.status, ...unchanged, incident: 'NONE' };
+  }
 
   if (isUp) {
     const slow = isSlow ? m.consecutiveSlow + 1 : 0;

@@ -20,6 +20,7 @@ const STATUS_BADGE: Record<MonitorStatus, { text: string; color: string }> = {
   DOWN: { text: 'down', color: BADGE_COLORS.critical },
   PENDING: { text: 'pending', color: BADGE_COLORS.neutral },
   PAUSED: { text: 'paused', color: BADGE_COLORS.neutral },
+  MAINTENANCE: { text: 'maintenance', color: BADGE_COLORS.info },
 };
 
 /**

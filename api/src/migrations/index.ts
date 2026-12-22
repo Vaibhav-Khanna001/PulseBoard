@@ -5,6 +5,7 @@ import { DegradedStatus1797974202478 } from './1797974202478-DegradedStatus.js';
 import { SloTargets1797974671856 } from './1797974671856-SloTargets.js';
 import { IncidentUpdates1797975872002 } from './1797975872002-IncidentUpdates.js';
 import { IncidentHistoryIndex1797975976474 } from './1797975976474-IncidentHistoryIndex.js';
+import { MaintenanceWindows1797976182183 } from './1797976182183-MaintenanceWindows.js';
 
 /** Every migration, oldest first. The app runs pending ones at start-up (database.config.ts). */
 export const migrations = [
@@ -15,4 +16,5 @@ export const migrations = [
   SloTargets1797974671856,
   IncidentUpdates1797975872002,
   IncidentHistoryIndex1797975976474,
+  MaintenanceWindows1797976182183,
 ];

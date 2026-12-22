@@ -118,14 +118,27 @@ export class StatusPageMonitorDto {
   days: DailyUptimeDto[];
 }
 
+/** A maintenance window as the status page shows it: only public services, by name. */
+export class StatusMaintenanceDto {
+  id: string;
+  title: string;
+  startsAt: Date;
+  endsAt: Date;
+  /** Names of the public services it affects. */
+  services: string[];
+}
+
 export class StatusPageDto {
   /**
    * OPERATIONAL when nothing is down or slow, DEGRADED_PERFORMANCE when something is slow but
-   * nothing is down, MAJOR_OUTAGE when everything is down, PARTIAL_OUTAGE otherwise.
+   * nothing is down, UNDER_MAINTENANCE when the only news is planned maintenance, MAJOR_OUTAGE
+   * when everything outside maintenance is down, PARTIAL_OUTAGE otherwise.
    */
   @ApiProperty({ enum: OVERALL_STATUSES })
   overall: OverallStatus;
   updatedAt: Date;
   /** Public monitors that are not paused, by group then name. URLs are never included. */
   monitors: StatusPageMonitorDto[];
+  /** Maintenance in progress or scheduled, soonest first; only windows with a public service. */
+  maintenance: StatusMaintenanceDto[];
 }

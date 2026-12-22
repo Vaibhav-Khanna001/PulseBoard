@@ -10,6 +10,7 @@ import type {
   IncidentDto,
   MonitorStatsDto,
   SeriesPointDto,
+  StatusMaintenanceDto,
   StatusPageDto,
 } from './dto/stats-response.dto.js';
 import { HISTOGRAM_SIZE, latencyPercentiles } from './rollups.js';
@@ -197,8 +198,8 @@ export class StatsService {
     const page = rows.slice(0, limit);
     return {
       incidents: await this.withUpdates(page),
-      // shortcut: the cursor has millisecond precision, so a second incident in the same millisecond as
-      // a page's last one is skipped; use (started_at, id) as the cursor if that ever matters.
+      // shortcut: the cursor has millisecond precision, so a second incident in the same
+      // millisecond as a page's last one is skipped; use (started_at, id) if that ever matters.
       nextBefore: rows.length > limit ? page.at(-1)!.startedAt.toISOString() : null,
     };
   }
@@ -302,10 +303,20 @@ export class StatsService {
         ORDER BY group_name NULLS LAST, name`,
     );
     const ids = monitors.map((m) => m.id);
-    const [uptime, recent, daily] = await Promise.all([
+    const [uptime, recent, daily, maintenance] = await Promise.all([
       this.uptime24h(ids),
       this.recentByMonitor(ids, STATUS_PAGE_CHECKS),
       this.dailyUptime(ids),
+      this.dataSource.query(
+        `SELECT w.id, w.title, w.starts_at AS "startsAt", w.ends_at AS "endsAt",
+                array_agg(m.name ORDER BY m.name) AS services
+           FROM maintenance_windows w
+           JOIN maintenance_window_monitors wm ON wm.maintenance_window_id = w.id
+           JOIN monitors m ON m.id = wm.monitor_id AND m.is_public AND m.is_active
+          WHERE w.ends_at > now()
+          GROUP BY w.id
+          ORDER BY w.starts_at`,
+      ) as Promise<StatusMaintenanceDto[]>,
     ]);
 
     return {
@@ -318,17 +329,21 @@ export class StatsService {
         uptime90d: daily.get(m.id)?.uptimePct ?? null,
         days: daily.get(m.id)?.days ?? [],
       })),
+      maintenance,
     };
   }
 }
 
 /**
- * Nothing down: operational, or degraded performance if anything is slow.
- * All down: major outage. Otherwise a partial outage.
+ * The worst thing happening wins. Something down: a major outage if everything
+ * outside maintenance is down, a partial outage otherwise. Then degraded
+ * performance, then planned maintenance, then operational.
  */
 export function overallStatus(statuses: MonitorStatus[]): OverallStatus {
-  const down = statuses.filter((s) => s === 'DOWN').length;
-  if (down === 0) return statuses.includes('DEGRADED') ? 'DEGRADED_PERFORMANCE' : 'OPERATIONAL';
-  if (down === statuses.length) return 'MAJOR_OUTAGE';
-  return 'PARTIAL_OUTAGE';
+  const checked = statuses.filter((s) => s !== 'MAINTENANCE');
+  const down = checked.filter((s) => s === 'DOWN').length;
+  if (down > 0) return down === checked.length ? 'MAJOR_OUTAGE' : 'PARTIAL_OUTAGE';
+  if (checked.includes('DEGRADED')) return 'DEGRADED_PERFORMANCE';
+  if (checked.length < statuses.length) return 'UNDER_MAINTENANCE';
+  return 'OPERATIONAL';
 }

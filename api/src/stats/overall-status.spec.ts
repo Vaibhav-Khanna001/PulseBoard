@@ -21,4 +21,15 @@ describe('overallStatus', () => {
   it('is a major outage when every monitor is down', () => {
     expect(overallStatus(['DOWN', 'DOWN'])).toBe('MAJOR_OUTAGE');
   });
+
+  it('is under maintenance when nothing outside a maintenance window is down or slow', () => {
+    expect(overallStatus(['UP', 'MAINTENANCE'])).toBe('UNDER_MAINTENANCE');
+    expect(overallStatus(['MAINTENANCE'])).toBe('UNDER_MAINTENANCE');
+    expect(overallStatus(['DEGRADED', 'MAINTENANCE'])).toBe('DEGRADED_PERFORMANCE');
+  });
+
+  it('leaves monitors in maintenance out of the outage count', () => {
+    expect(overallStatus(['DOWN', 'MAINTENANCE'])).toBe('MAJOR_OUTAGE');
+    expect(overallStatus(['DOWN', 'UP', 'MAINTENANCE'])).toBe('PARTIAL_OUTAGE');
+  });
 });

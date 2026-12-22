@@ -34,6 +34,7 @@ export const BADGE_COLORS = {
   warning: '#9a6700',
   critical: '#cf222e',
   neutral: '#6e7781',
+  info: '#0969da',
 } as const;
 
 /** Green from 99.9 %, amber from 99 %, red below, grey without data. */

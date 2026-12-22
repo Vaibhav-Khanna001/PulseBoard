@@ -20,6 +20,7 @@ export const RANGE_SQL: Record<
 export const OVERALL_STATUSES = [
   'OPERATIONAL',
   'DEGRADED_PERFORMANCE',
+  'UNDER_MAINTENANCE',
   'PARTIAL_OUTAGE',
   'MAJOR_OUTAGE',
 ] as const;

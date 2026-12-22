@@ -95,6 +95,34 @@ describe('REST API (HTTP end to end)', () => {
       .expect(404);
   });
 
+  it('schedules, lists and cancels a maintenance window over HTTP', async () => {
+    const monitor = await createMonitor();
+    const soon = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
+    const post = (body: Record<string, unknown>) =>
+      request(http).post('/api/maintenance').send(body);
+
+    await post({ title: 'x', startsAt: soon(1), endsAt: soon(2), monitorIds: [] }).expect(400);
+    const bad = { title: 'x', startsAt: 'tomorrow', endsAt: soon(2), monitorIds: [monitor.id] };
+    await post(bad).expect(400);
+    const created = await post({
+      title: 'Upgrade',
+      startsAt: soon(-1),
+      endsAt: soon(30),
+      monitorIds: [monitor.id],
+    }).expect(201);
+    expect(created.body).toMatchObject({ title: 'Upgrade', monitors: [{ id: monitor.id }] });
+
+    const shown = await request(http).get(`/api/monitors/${monitor.id}`).expect(200);
+    expect(shown.body).toMatchObject({ status: 'MAINTENANCE' });
+    const list = await request(http).get('/api/maintenance').expect(200);
+    expect((list.body as { id: string }[]).map((w) => w.id)).toContain(created.body.id);
+
+    await request(http).delete(`/api/maintenance/${created.body.id}`).expect(204);
+    await request(http).delete(`/api/maintenance/${created.body.id}`).expect(404);
+    const after = await request(http).get(`/api/monitors/${monitor.id}`).expect(200);
+    expect(after.body).toMatchObject({ status: 'PENDING' });
+  });
+
   it('reports health, including the database', async () => {
     const res = await request(http).get('/api/health').expect(200);
     expect(res.body).toEqual({ status: 'ok', db: 'up' });

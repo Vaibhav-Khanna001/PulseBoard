@@ -10,6 +10,7 @@ import { createDataSource, typeOrmOptions } from './database.config.js';
 import { DemoModule } from './demo/demo.module.js';
 import { HealthModule } from './health/health.module.js';
 import { IncidentsModule } from './incidents/incidents.module.js';
+import { MaintenanceModule } from './maintenance/maintenance.module.js';
 import { MetricsModule } from './metrics/metrics.module.js';
 import { MonitorsModule } from './monitors/monitors.module.js';
 import { SloModule } from './slo/slo.module.js';
@@ -44,6 +45,7 @@ import { StatsModule } from './stats/stats.module.js';
     AuthModule,
     MetricsModule,
     SloModule,
+    MaintenanceModule,
 
     // Simulated services and seed data, only when DEMO_MODE=true.
     ConditionalModule.registerWhen(DemoModule, (env) => env.DEMO_MODE === 'true'),
