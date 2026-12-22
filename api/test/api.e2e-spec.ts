@@ -287,6 +287,36 @@ describe('REST API (HTTP end to end)', () => {
     await request(http).post(`/api/monitors/${MISSING_ID}/alerts/test`).expect(404);
   });
 
+  it('serves embeddable SVG badges for public, active monitors only', async () => {
+    // supertest buffers only text types as a string; collect the SVG ourselves.
+    const svg = (path: string, status = 200) =>
+      request(http)
+        .get(path)
+        .parse((res, done) => {
+          let body = '';
+          res.on('data', (chunk: Buffer) => (body += chunk.toString()));
+          res.on('end', () => done(null, body));
+        })
+        .expect(status);
+    const monitor = await createMonitor({ name: `${PREFIX}badge <b>` });
+    await request(http).post(`/api/monitors/${monitor.id}/check`).expect(201);
+
+    const status = await svg(`/api/badges/${monitor.id}/status.svg`);
+    expect(status.headers['content-type']).toBe('image/svg+xml; charset=utf-8');
+    expect(status.headers['cache-control']).toBe('public, max-age=60');
+    expect(status.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(status.body).toContain(`aria-label="${PREFIX}badge &lt;b&gt;: up"`);
+    expect((await svg(`/api/badges/${monitor.id}/uptime.svg?range=24h`)).body).toContain(
+      'uptime 24h: 100%',
+    );
+    await svg(`/api/badges/${monitor.id}/uptime.svg?range=1y`, 400);
+
+    const hidden = await createMonitor({ isPublic: false });
+    await svg(`/api/badges/${hidden.id}/status.svg`, 404);
+    await request(http).patch(`/api/monitors/${monitor.id}`).send({ isActive: false }).expect(200);
+    await svg(`/api/badges/${monitor.id}/status.svg`, 404);
+  });
+
   it('deletes a monitor with its history', async () => {
     const m = await createMonitor();
     await request(http).post(`/api/monitors/${m.id}/check`).expect(201);
