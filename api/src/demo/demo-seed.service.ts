@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, IsNull } from 'typeorm';
+import type { EntityManager } from 'typeorm';
 import { Monitor } from '../monitors/monitor.entity.js';
 import { demoCatalog } from './demo-catalog.js';
 
@@ -15,6 +16,8 @@ const SEED_LOCK_KEY = 70_412_026;
  * services too. Monitors added by hand are never touched.
  */
 /** Catalog settings that existing demo monitors get when they have none. */
+export const DEMO_MAINTENANCE_TITLE = 'Inventory database upgrade (demo)';
+
 const BACKFILLED_SETTINGS = ['groupName', 'degradedThresholdMs', 'sloTarget'] as const;
 
 @Injectable()
@@ -57,9 +60,31 @@ export class DemoSeedService implements OnApplicationBootstrap {
           await em.update(Monitor, { name: m.name, [field]: IsNull() }, { [field]: value });
         }
       }
+      await this.scheduleDemoMaintenance(em);
       return missing.length;
     });
 
     if (added > 0) this.logger.log(`Added ${added} demo monitors`);
+  }
+
+  /** Keeps one upcoming window on the demo (tomorrow 02:00–03:00 UTC), so the status page shows one. */
+  private async scheduleDemoMaintenance(em: EntityManager): Promise<void> {
+    const tomorrow = new Date();
+    tomorrow.setUTCHours(24 + 2, 0, 0, 0);
+    await em.query(
+      `WITH w AS (
+         INSERT INTO maintenance_windows (title, starts_at, ends_at)
+         SELECT $1, $2, $3
+          WHERE NOT EXISTS (SELECT 1 FROM maintenance_windows WHERE ends_at > now())
+         RETURNING id)
+       INSERT INTO maintenance_window_monitors (maintenance_window_id, monitor_id)
+       SELECT w.id, m.id FROM w JOIN monitors m ON m.name = $4`,
+      [
+        DEMO_MAINTENANCE_TITLE,
+        tomorrow,
+        new Date(tomorrow.getTime() + 3_600_000),
+        'Inventory service (demo)',
+      ],
+    );
   }
 }
