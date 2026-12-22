@@ -10,6 +10,7 @@ import type { AlertEvent } from '../src/alerts/alert-message.js';
 import { AlertOutboxService } from '../src/alerts/alert-outbox.service.js';
 import { AlertsService } from '../src/alerts/alerts.service.js';
 import { MAX_ATTEMPTS } from '../src/alerts/outbox-policy.js';
+import { verifySignature } from '../src/alerts/signature.js';
 import { NotificationChannel } from '../src/channels/notification-channel.entity.js';
 import type { AlertEventGroup } from '../src/channels/notification-channel.entity.js';
 import { ChecksModule } from '../src/checks/checks.module.js';
@@ -33,8 +34,9 @@ describe('Alert outbox (PostgreSQL)', () => {
   let outbox: AlertOutboxService;
   let hook: Server;
   let hookUrl: string;
-  /** Bodies the fake webhook received. */
+  /** Bodies the fake webhook received, and their raw text and headers. */
   let received: { event: string; monitor: { id: string } }[];
+  let requests: { raw: string; headers: Record<string, string | string[] | undefined> }[];
   /** Status codes it answers with, one per request; then 204. */
   let answers: number[];
 
@@ -58,6 +60,7 @@ describe('Alert outbox (PostgreSQL)', () => {
       req.on('data', (chunk: Buffer) => (raw += chunk.toString()));
       req.on('end', () => {
         received.push(JSON.parse(raw) as { event: string; monitor: { id: string } });
+        requests.push({ raw, headers: req.headers });
         res.writeHead(answers.shift() ?? 204).end();
       });
     });
@@ -67,6 +70,7 @@ describe('Alert outbox (PostgreSQL)', () => {
 
   beforeEach(() => {
     received = [];
+    requests = [];
     answers = [];
   });
 
@@ -141,6 +145,30 @@ describe('Alert outbox (PostgreSQL)', () => {
 
     expect(await enqueue(m)).toBe(2); // the two channels that take incident alerts
     expect(await rows(m)).toHaveLength(2);
+  });
+
+  it('signs plain webhooks, and keeps one delivery id across retries', async () => {
+    const secret = 'whsec_e2e';
+    const ch = await channel();
+    await dataSource.getRepository(NotificationChannel).update(ch.id, { signingSecret: secret });
+    const m = await monitorWith([ch]);
+    await enqueue(m);
+    answers = [500];
+
+    await outbox.dispatch();
+    await makeDue();
+    await outbox.dispatch();
+
+    expect(requests).toHaveLength(2);
+    const [first, second] = requests;
+    expect(first.headers['x-pulseboard-event']).toBe('incident.opened');
+    expect(first.headers['x-pulseboard-delivery']).toMatch(/^\d+$/); // the outbox row id
+    expect(second.headers['x-pulseboard-delivery']).toBe(first.headers['x-pulseboard-delivery']);
+    for (const r of requests) {
+      expect(verifySignature(secret, r.raw, r.headers['x-pulseboard-signature'] as string)).toBe(
+        true,
+      );
+    }
   });
 
   it('delivers a due alert once and records the result', async () => {

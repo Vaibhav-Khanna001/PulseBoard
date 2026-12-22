@@ -4,14 +4,18 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { describeFetchError } from '../checks/checker.service.js';
 import { privateAddressOf } from '../checks/url-guard.js';
 import { alertDeliveries } from '../metrics/metrics.js';
+import { randomUUID } from 'node:crypto';
 import { buildPayload } from './alert-message.js';
 import type { AlertEvent, ChannelType } from './alert-message.js';
+import { signatureHeader } from './signature.js';
 
 /** What a delivery needs from a notification channel. */
 export interface DeliveryTarget {
   type: ChannelType;
   /** The webhook URL. */
   target: string;
+  /** Plain webhooks: signs each request (X-PulseBoard-Signature). */
+  signingSecret?: string | null;
 }
 
 export interface DeliveryResult {
@@ -71,14 +75,34 @@ export class AlertsService {
     return { delivered, channel: to.type, statusCode, error, attempts };
   }
 
-  /** One attempt at sending an alert. Never throws. */
-  async attempt(to: DeliveryTarget, event: AlertEvent): Promise<AttemptResult> {
-    const result = await this.post(to.target, JSON.stringify(buildPayload(to.type, event)));
+  /**
+   * One attempt at sending an alert. Never throws. `deliveryId` (the outbox row)
+   * is the same on every retry of an alert, so a receiver can drop duplicates.
+   */
+  async attempt(
+    to: DeliveryTarget,
+    event: AlertEvent,
+    deliveryId: string = randomUUID(),
+  ): Promise<AttemptResult> {
+    const body = JSON.stringify(buildPayload(to.type, event));
+    const headers: Record<string, string> = {
+      'x-pulseboard-event': event.type,
+      'x-pulseboard-delivery': deliveryId,
+    };
+    if (to.signingSecret) {
+      const now = Math.floor(Date.now() / 1000);
+      headers['x-pulseboard-signature'] = signatureHeader(to.signingSecret, body, now);
+    }
+    const result = await this.post(to.target, body, headers);
     alertDeliveries.inc({ result: result.delivered ? 'delivered' : 'failed' });
     return result;
   }
 
-  private async post(url: string, body: string): Promise<AttemptResult> {
+  private async post(
+    url: string,
+    body: string,
+    extraHeaders: Record<string, string>,
+  ): Promise<AttemptResult> {
     try {
       const blocked = this.blockPrivateAddresses ? await privateAddressOf(url) : null;
       if (blocked) {
@@ -92,6 +116,7 @@ export class AlertsService {
       const res = await fetch(url, {
         method: 'POST',
         headers: {
+          ...extraHeaders,
           'content-type': 'application/json',
           'user-agent': 'PulseBoard/1.0 (alerts)',
         },

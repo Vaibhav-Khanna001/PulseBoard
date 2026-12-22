@@ -25,8 +25,9 @@ interface ClaimedRow {
  * transaction, so an alert exists exactly when its change committed. The
  * dispatcher claims due rows with FOR UPDATE SKIP LOCKED (each row goes to one
  * replica) and pushes them a lease ahead, then sends them with no transaction
- * open. A crash mid-send leaves the lease to expire and the row is tried again,
- * so delivery is at least once.
+ * open. A crash mid-send leaves the lease to expire and the row is tried again:
+ * delivery is at least once, and the X-PulseBoard-Delivery header carries the
+ * row id so receivers can drop duplicates.
  */
 @Injectable()
 export class AlertOutboxService {
@@ -95,7 +96,8 @@ export class AlertOutboxService {
     if (rows.length === 0) return 0;
 
     const channels: (DeliveryTarget & { id: string })[] = await this.dataSource.query(
-      'SELECT id, type, target FROM notification_channels WHERE id = ANY ($1)',
+      `SELECT id, type, target, signing_secret AS "signingSecret"
+         FROM notification_channels WHERE id = ANY ($1)`,
       [[...new Set(rows.map((r) => r.channelId))]],
     );
     const byId = new Map(channels.map((c) => [c.id, c]));
@@ -109,7 +111,7 @@ export class AlertOutboxService {
           startedAt: new Date(row.event.startedAt),
           resolvedAt: row.event.resolvedAt ? new Date(row.event.resolvedAt) : null,
         };
-        const r = await this.alerts.attempt(channel, event);
+        const r = await this.alerts.attempt(channel, event, row.id);
         await this.record(row, r);
       }),
     );
