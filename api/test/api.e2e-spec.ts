@@ -65,6 +65,19 @@ describe('REST API (HTTP end to end)', () => {
     expect(res.body).toEqual({ status: 'ok', db: 'up' });
   });
 
+  it('gives every response a request ID, keeping a safe incoming one', async () => {
+    const fresh = await request(http).get('/api/health').expect(200);
+    expect(fresh.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+
+    const kept = await request(http).get('/api/health').set('x-request-id', 'lb-abc.123');
+    expect(kept.headers['x-request-id']).toBe('lb-abc.123');
+
+    const unsafe = await request(http)
+      .get('/api/health')
+      .set('x-request-id', 'bad id\twith spaces');
+    expect(unsafe.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
   it('serves routes only under /api', async () => {
     await request(http).get('/').expect(404);
     await request(http).get('/monitors').expect(404);

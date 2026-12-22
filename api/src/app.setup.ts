@@ -1,6 +1,7 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { requestLogging } from './common/request-logging.js';
 
 /**
  * Applies the app-wide HTTP configuration. Shared by main.ts and the HTTP
@@ -10,6 +11,9 @@ export function configureApp(app: INestApplication): void {
   // Every route lives under /api, so Nginx (and the Vite dev proxy) can forward
   // one prefix to the API and serve everything else as the React app.
   app.setGlobalPrefix('api');
+
+  // A request ID on every response, and one structured log line per request.
+  app.use(requestLogging);
 
   // Every request body and query is validated against its DTO:
   // unknown fields are rejected (400) and values are converted to their declared types.

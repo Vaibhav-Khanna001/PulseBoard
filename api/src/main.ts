@@ -1,11 +1,19 @@
-import { Logger } from '@nestjs/common';
+import { ConsoleLogger, Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.js';
 import { configureApp } from './app.setup.js';
 import { AuthService } from './auth/auth.service.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {
+    // One JSON object per line in production (the Docker image sets NODE_ENV), so log
+    // platforms can filter by field; readable coloured text in development.
+    logger: new ConsoleLogger({
+      json: process.env.NODE_ENV === 'production',
+      flattenParams: true,
+      redact: ['authorization', 'password', 'webhookUrl'],
+    }),
+  });
   configureApp(app);
 
   // Lets Nest close DB connections and stop the scheduler cleanly on SIGTERM (docker stop).
