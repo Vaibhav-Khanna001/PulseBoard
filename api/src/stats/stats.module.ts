@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CheckRollup } from './check-rollup.entity.js';
+import { RollupService } from './rollup.service.js';
 import { StatsController } from './stats.controller.js';
 import { StatsService } from './stats.service.js';
 import { StatusController } from './status.controller.js';
@@ -9,7 +10,7 @@ import { StatusController } from './status.controller.js';
 @Module({
   imports: [TypeOrmModule.forFeature([CheckRollup])],
   controllers: [StatsController, StatusController],
-  providers: [StatsService],
+  providers: [StatsService, RollupService],
   exports: [StatsService],
 })
 export class StatsModule {}
