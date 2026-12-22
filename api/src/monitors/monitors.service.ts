@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
+import { ChannelsService } from '../channels/channels.service.js';
 import { Incident } from '../incidents/incident.entity.js';
 import { IN_MAINTENANCE_SQL } from '../maintenance/maintenance.service.js';
 import { StatsService } from '../stats/stats.service.js';
@@ -13,6 +14,8 @@ import { Monitor } from './monitor.entity.js';
 
 /** How many recent results each dashboard card shows. */
 const RECENT_CHECKS = 30;
+/** Responses list each monitor's alert channels. */
+const WITH_CHANNELS = { channels: true } as const;
 
 @Injectable()
 export class MonitorsService {
@@ -28,7 +31,10 @@ export class MonitorsService {
    */
   async findAll(): Promise<MonitorListItemDto[]> {
     // name breaks ties between monitors created in the same instant (e.g. the demo seed).
-    const monitors = await this.monitors.find({ order: { createdAt: 'ASC', name: 'ASC' } });
+    const monitors = await this.monitors.find({
+      relations: WITH_CHANNELS,
+      order: { createdAt: 'ASC', name: 'ASC' },
+    });
     const ids = monitors.map((m) => m.id);
     const [uptime, recent] = await Promise.all([
       this.stats.uptime24h(ids),
@@ -40,14 +46,16 @@ export class MonitorsService {
   }
 
   async findOne(id: string): Promise<Monitor> {
-    const monitor = await this.monitors.findOneBy({ id });
+    const monitor = await this.monitors.findOne({ where: { id }, relations: WITH_CHANNELS });
     if (!monitor) throw new NotFoundException('Monitor not found');
     return monitor;
   }
 
-  create(dto: CreateMonitorDto): Promise<Monitor> {
-    const monitor = this.monitors.create({ type: 'HTTP', ...sent(dto) });
+  async create(dto: CreateMonitorDto): Promise<Monitor> {
+    const { channelIds, ...fields } = dto;
+    const monitor = this.monitors.create({ type: 'HTTP', ...sent(fields) });
     prepare(monitor);
+    monitor.channels = await ChannelsService.resolve(this.dataSource.manager, channelIds ?? []);
     return this.monitors.save(monitor);
   }
 
@@ -90,9 +98,10 @@ export class MonitorsService {
       });
       if (!monitor) throw new NotFoundException('Monitor not found');
 
-      const { isActive, ...fields } = dto;
+      const { isActive, channelIds, ...fields } = dto;
       Object.assign(monitor, sent(fields));
       prepare(monitor);
+      if (channelIds) monitor.channels = await ChannelsService.resolve(em, channelIds);
 
       if (isActive === false && monitor.isActive) {
         // Pause: stop checking, and close any open incident (nobody is watching it any more).
@@ -112,7 +121,8 @@ export class MonitorsService {
         monitor.nextCheckAt = new Date();
       }
 
-      return em.save(monitor);
+      await em.save(monitor);
+      return em.findOneOrFail(Monitor, { where: { id }, relations: WITH_CHANNELS });
     });
   }
 

@@ -10,6 +10,8 @@ import { createDataSource, typeOrmOptions } from '../src/database.config.js';
 import { Incident } from '../src/incidents/incident.entity.js';
 import { MaintenanceModule } from '../src/maintenance/maintenance.module.js';
 import { MaintenanceService } from '../src/maintenance/maintenance.service.js';
+import type { ChannelType } from '../src/alerts/alert-message.js';
+import { NotificationChannel } from '../src/channels/notification-channel.entity.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
 import { MonitorsModule } from '../src/monitors/monitors.module.js';
 import { MonitorsService } from '../src/monitors/monitors.service.js';
@@ -57,6 +59,12 @@ describe('MaintenanceService (PostgreSQL)', () => {
         ...overrides,
       }),
     );
+  /** A notification channel to link to monitors. */
+  const channel = (target: string, type: ChannelType = 'webhook') =>
+    dataSource
+      .getRepository(NotificationChannel)
+      .save({ name: `${PREFIX}${type}`, type, target, events: ['incident', 'degraded', 'slo'] });
+
   const statusOf = async (id: string) => (await repo().findOneByOrFail({ id })).status;
   const claimed = async (ids: string[]) =>
     (await moduleRef.get(MonitorsService).claimDue(500)).filter((id) => ids.includes(id));
@@ -115,7 +123,7 @@ describe('MaintenanceService (PostgreSQL)', () => {
 
   it('lists windows with monitor names only, never other monitor fields', async () => {
     const m = await createMonitor('listed', {
-      webhookUrl: 'https://hooks.slack.com/services/T/B/secret',
+      channels: [await channel('https://hooks.slack.com/services/T/B/secret', 'slack')],
     });
     await maintenance.create({
       title: 'Listed',

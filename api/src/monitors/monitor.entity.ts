@@ -4,13 +4,15 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinTable,
+  ManyToMany,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import type { Relation } from 'typeorm';
 import { ApiHideProperty, ApiProperty } from '@nestjs/swagger';
-import { Exclude, Expose } from 'class-transformer';
-import { ALERT_CHANNELS, detectChannel } from '../alerts/alert-message.js';
-import type { AlertChannel } from '../alerts/alert-message.js';
+import { Exclude } from 'class-transformer';
+import { NotificationChannel } from '../channels/notification-channel.entity.js';
 import {
   DNS_RECORD_TYPES,
   MONITOR_LIMITS as L,
@@ -192,25 +194,14 @@ export class Monitor {
   @ApiProperty({ type: 'integer', nullable: true })
   lastResponseTimeMs: number | null;
 
-  /**
-   * Where incident alerts are POSTed; null turns alerts off. Slack and Discord
-   * webhook URLs contain a secret token, so the API never returns this field
-   * (MonitorsController serializes with ClassSerializerInterceptor).
-   */
-  @Column({ type: 'text', nullable: true })
-  @ApiHideProperty()
-  @Exclude({ toPlainOnly: true })
-  webhookUrl: string | null;
-
-  @ApiProperty({
-    enum: ALERT_CHANNELS,
-    nullable: true,
-    description: "Which kind of webhook receives this monitor's alerts; null when alerts are off.",
+  /** Where this monitor's alerts go. Each channel's URL stays write-only. */
+  @ManyToMany(() => NotificationChannel, { onDelete: 'CASCADE' })
+  @JoinTable({
+    name: 'monitor_channels',
+    joinColumn: { name: 'monitor_id' },
+    inverseJoinColumn: { name: 'channel_id' },
   })
-  @Expose()
-  get alertChannel(): AlertChannel | null {
-    return this.webhookUrl ? detectChannel(this.webhookUrl) : null;
-  }
+  channels?: Relation<NotificationChannel>[];
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

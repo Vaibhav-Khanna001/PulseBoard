@@ -16,6 +16,8 @@ import { ChecksModule } from '../src/checks/checks.module.js';
 import { createDataSource, typeOrmOptions } from '../src/database.config.js';
 import { Incident } from '../src/incidents/incident.entity.js';
 import { IncidentsModule } from '../src/incidents/incidents.module.js';
+import type { ChannelType } from '../src/alerts/alert-message.js';
+import { NotificationChannel } from '../src/channels/notification-channel.entity.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
 
 const PREFIX = 'check-runner-test-';
@@ -96,6 +98,12 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
       }),
     );
 
+  /** A notification channel to link to monitors. */
+  const channel = (target: string, type: ChannelType = 'webhook') =>
+    dataSource
+      .getRepository(NotificationChannel)
+      .save({ name: `${PREFIX}${type}`, type, target, events: ['incident', 'degraded', 'slo'] });
+
   const reload = (id: string) => dataSource.getRepository(Monitor).findOneByOrFail({ id });
   const incidents = (monitorId: string) =>
     dataSource.getRepository(Incident).find({ where: { monitorId }, order: { startedAt: 'ASC' } });
@@ -165,7 +173,7 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
   });
 
   it('sends an alert when an incident opens and when it resolves', async () => {
-    const m = await createMonitor({ webhookUrl: hookUrl });
+    const m = await createMonitor({ channels: [await channel(hookUrl)] });
 
     nextStatus = 500;
     await runner.runAndRecord(m.id); // under threshold: no alert
@@ -199,7 +207,7 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
     });
   });
 
-  it('sends no alert for a monitor without a webhook', async () => {
+  it('sends no alert for a monitor without channels', async () => {
     const m = await createMonitor({ failureThreshold: 1 });
     nextStatus = 500;
     await runner.runAndRecord(m.id);
@@ -212,7 +220,7 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
   it('still records the check when the webhook is unreachable', async () => {
     alerts.retryDelaysMs = [10, 10];
     const unreachable = 'http://127.0.0.1:59999/hook';
-    const m = await createMonitor({ failureThreshold: 1, webhookUrl: unreachable });
+    const m = await createMonitor({ failureThreshold: 1, channels: [await channel(unreachable)] });
     nextStatus = 500;
 
     const check = await runner.runAndRecord(m.id);
@@ -224,7 +232,7 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
   });
 
   it('marks a slow monitor DEGRADED without an incident, and UP again when fast', async () => {
-    const m = await createMonitor({ degradedThresholdMs: 50, webhookUrl: hookUrl });
+    const m = await createMonitor({ degradedThresholdMs: 50, channels: [await channel(hookUrl)] });
     nextDelayMs = 120;
     await runner.runAndRecord(m.id);
     expect(await dataSource.getRepository(Monitor).findOneBy({ id: m.id })).toMatchObject({

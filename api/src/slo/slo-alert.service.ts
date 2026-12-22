@@ -3,6 +3,8 @@ import { Interval } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import type { AlertEvent } from '../alerts/alert-message.js';
 import { AlertsService } from '../alerts/alerts.service.js';
+import type { DeliveryTarget } from '../alerts/alerts.service.js';
+import { ChannelsService } from '../channels/channels.service.js';
 import { burnLevel, burnRate, BURN_RULES, errorBudget, sloAlertType } from './slo.js';
 import type { SloAlertLevel } from './slo.js';
 import { SloService } from './slo.service.js';
@@ -16,7 +18,6 @@ interface SloMonitor {
   url: string;
   sloTarget: number;
   sloAlertLevel: SloAlertLevel;
-  webhookUrl: string | null;
 }
 
 /**
@@ -46,7 +47,7 @@ export class SloAlertService {
 
   /** Returns the level changes made, or null if another replica holds the lock. */
   async evaluate(): Promise<{ monitorId: string; level: SloAlertLevel }[] | null> {
-    const queued: { webhookUrl: string; event: AlertEvent }[] = [];
+    const queued: { target: DeliveryTarget; event: AlertEvent }[] = [];
 
     const changes = await this.dataSource.transaction(async (em) => {
       const [{ locked }] = (await em.query('SELECT pg_try_advisory_xact_lock($1) AS locked', [
@@ -60,8 +61,7 @@ export class SloAlertService {
           WHERE slo_target IS NULL AND slo_alert_level <> 'NONE'`,
       );
       const monitors: SloMonitor[] = await em.query(
-        `SELECT id, name, url, slo_target AS "sloTarget", slo_alert_level AS "sloAlertLevel",
-                webhook_url AS "webhookUrl"
+        `SELECT id, name, url, slo_target AS "sloTarget", slo_alert_level AS "sloAlertLevel"
            FROM monitors
           WHERE slo_target IS NOT NULL AND is_active`,
       );
@@ -85,33 +85,32 @@ export class SloAlertService {
         made.push({ monitorId: m.id, level });
 
         const type = sloAlertType(m.sloAlertLevel, level);
-        if (!type || !m.webhookUrl) continue;
+        if (!type) continue;
+        const targets = await ChannelsService.targetsFor(em, m.id, 'slo');
         // The rule that fired names the window; the all-clear reports the last hour.
         const window = BURN_RULES.find((r) => r.level === level)?.long ?? '1h';
         const rate = burnRate(w[window], m.sloTarget);
-        queued.push({
-          webhookUrl: m.webhookUrl,
-          event: {
-            type,
-            monitor: { id: m.id, name: m.name, url: m.url },
-            cause: null,
-            startedAt: new Date(),
-            resolvedAt: null,
-            link: this.alerts.linkFor(m.id),
-            slo: {
-              target: m.sloTarget,
-              window,
-              burnRate: rate === null ? null : Math.round(rate * 10) / 10,
-              budgetRemainingPct: errorBudget(months.get(m.id)!, m.sloTarget).remainingPct,
-            },
+        const event: AlertEvent = {
+          type,
+          monitor: { id: m.id, name: m.name, url: m.url },
+          cause: null,
+          startedAt: new Date(),
+          resolvedAt: null,
+          link: this.alerts.linkFor(m.id),
+          slo: {
+            target: m.sloTarget,
+            window,
+            burnRate: rate === null ? null : Math.round(rate * 10) / 10,
+            budgetRemainingPct: errorBudget(months.get(m.id)!, m.sloTarget).remainingPct,
           },
-        });
+        };
+        for (const target of targets) queued.push({ target, event });
       }
       return made;
     });
 
     // Alerts leave only after the new levels are committed.
-    for (const a of queued) this.alerts.notify(a.webhookUrl, a.event);
+    for (const a of queued) this.alerts.notify(a.target, a.event);
     return changes;
   }
 }

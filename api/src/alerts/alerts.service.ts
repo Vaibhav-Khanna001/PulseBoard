@@ -5,12 +5,19 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { describeFetchError } from '../checks/checker.service.js';
 import { privateAddressOf } from '../checks/url-guard.js';
 import { alertDeliveries } from '../metrics/metrics.js';
-import { buildPayload, detectChannel } from './alert-message.js';
-import type { AlertChannel, AlertEvent } from './alert-message.js';
+import { buildPayload } from './alert-message.js';
+import type { AlertEvent, ChannelType } from './alert-message.js';
+
+/** What a delivery needs from a notification channel. */
+export interface DeliveryTarget {
+  type: ChannelType;
+  /** The webhook URL. */
+  target: string;
+}
 
 export interface DeliveryResult {
   delivered: boolean;
-  channel: AlertChannel;
+  channel: ChannelType;
   /** HTTP status of the last attempt; null if no response arrived. */
   statusCode: number | null;
   error: string | null;
@@ -26,7 +33,7 @@ interface AttemptResult {
 }
 
 /**
- * Sends incident alerts to monitors' webhooks.
+ * Sends alerts to notification channels.
  *
  * Delivery is at-least-once within one process: transient failures (network
  * errors, timeouts, 429, 5xx) are retried with backoff, while other 4xx answers
@@ -55,11 +62,8 @@ export class AlertsService implements OnApplicationShutdown {
   }
 
   /** Sends one alert, retrying transient failures, and reports the outcome. Never throws. */
-  async deliver(
-    webhookUrl: string,
-    event: AlertEvent,
-  ): Promise<DeliveryResult> {
-    const channel = detectChannel(webhookUrl);
+  async deliver(to: DeliveryTarget, event: AlertEvent): Promise<DeliveryResult> {
+    const channel = to.type;
     const body = JSON.stringify(buildPayload(channel, event));
     const maxAttempts = this.retryDelaysMs.length + 1;
 
@@ -68,7 +72,7 @@ export class AlertsService implements OnApplicationShutdown {
     do {
       if (attempts > 0) await sleep(this.retryDelaysMs[attempts - 1]);
       attempts++;
-      last = await this.post(webhookUrl, body);
+      last = await this.post(to.target, body);
     } while (!last.delivered && last.retryable && attempts < maxAttempts);
 
     const { delivered, statusCode, error } = last;
@@ -77,8 +81,8 @@ export class AlertsService implements OnApplicationShutdown {
   }
 
   /** Queues an alert without waiting for it; the result is logged. */
-  notify(webhookUrl: string, event: AlertEvent): void {
-    const task = this.deliver(webhookUrl, event)
+  notify(to: DeliveryTarget, event: AlertEvent): void {
+    const task = this.deliver(to, event)
       .then((r) => {
         const what = `${event.type} alert for "${event.monitor.name}" (${r.channel})`;
         if (r.delivered) {

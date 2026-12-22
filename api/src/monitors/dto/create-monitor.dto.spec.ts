@@ -43,25 +43,20 @@ describe('CreateMonitorDto', () => {
   it('allows expectedStatus to be null', async () => {
     expect(await errorsFor({ ...valid, expectedStatus: null })).toEqual([]);
   });
-  describe('webhookUrl', () => {
-    it.each([
-      'https://hooks.slack.com/services/T0/B0/xyz',
-      'https://discord.com/api/webhooks/1/abc',
-      'http://localhost:4000/hook',
-    ])('accepts %s', async (webhookUrl) => {
-      expect(await errorsFor({ ...valid, webhookUrl })).toEqual([]);
+  describe('channelIds', () => {
+    const id = '0b5f4a1e-3c1d-4b8e-9f2a-6d7c8e9f0a1b';
+    it('accepts a list of channel ids, or none', async () => {
+      expect(await errorsFor({ ...valid, channelIds: [id] })).toEqual([]);
+      expect(await errorsFor({ ...valid, channelIds: [] })).toEqual([]);
     });
 
-    it.each(['not a url', 'ftp://example.com/hook'])('rejects %s', async (webhookUrl) => {
-      expect(await errorsFor({ ...valid, webhookUrl })).toContain(
-        'webhookUrl must be an http(s) URL',
+    it('rejects ids that are not UUIDs, and duplicates', async () => {
+      expect(await errorsFor({ ...valid, channelIds: ['slack'] })).toContain(
+        'each value in channelIds must be a UUID',
       );
-    });
-
-    it('treats a blank value as "no webhook"', async () => {
-      const dto = plainToInstance(CreateMonitorDto, { ...valid, webhookUrl: '  ' });
-      expect(dto.webhookUrl).toBeNull();
-      expect(await validate(dto)).toEqual([]);
+      expect(await errorsFor({ ...valid, channelIds: [id, id] })).toContain(
+        "All channelIds's elements must be unique",
+      );
     });
   });
 });

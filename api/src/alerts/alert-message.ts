@@ -1,13 +1,13 @@
 /**
- * Turns an incident event into the JSON body for a webhook.
+ * Turns an alert event into the body sent to a notification channel.
  *
  * Pure functions with no I/O, so every format is unit-tested. Slack and Discord
- * reject each other's payloads, so the format is picked from the webhook's host;
- * any other URL receives a structured JSON event it can parse.
+ * reject each other's payloads, so each channel has its own type; a plain
+ * webhook receives a structured JSON event it can parse.
  */
 
-export const ALERT_CHANNELS = ['slack', 'discord', 'webhook'] as const;
-export type AlertChannel = (typeof ALERT_CHANNELS)[number];
+export const CHANNEL_TYPES = ['slack', 'discord', 'webhook'] as const;
+export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
 export type AlertEventType =
   | 'incident.opened'
@@ -61,18 +61,6 @@ const COLOR: Record<AlertEventType, number> = {
   test: COLORS.test,
 };
 
-export function detectChannel(webhookUrl: string): AlertChannel {
-  const { hostname, pathname } = new URL(webhookUrl);
-  if (hostname === 'hooks.slack.com') return 'slack';
-  if (
-    (hostname === 'discord.com' || hostname === 'discordapp.com') &&
-    pathname.startsWith('/api/webhooks/')
-  ) {
-    return 'discord';
-  }
-  return 'webhook';
-}
-
 /** "1h 5m", "2m 10s", "45s". */
 export function formatDuration(totalSeconds: number): string {
   const s = Math.max(0, Math.round(totalSeconds));
@@ -120,7 +108,7 @@ const emoji = (type: AlertEventType) => EMOJI[type];
 const color = (type: AlertEventType) => COLOR[type];
 
 export function buildPayload(
-  channel: AlertChannel,
+  channel: ChannelType,
   e: AlertEvent,
 ): Record<string, unknown> {
   const text = `${emoji(e.type)} ${summary(e)}`;

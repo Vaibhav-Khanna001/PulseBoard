@@ -11,7 +11,7 @@ async function bootstrap() {
     logger: new ConsoleLogger({
       json: process.env.NODE_ENV === 'production',
       flattenParams: true,
-      redact: ['authorization', 'password', 'webhookUrl'],
+      redact: ['authorization', 'password', 'target', 'signingSecret'],
     }),
   });
   configureApp(app);

@@ -20,6 +20,9 @@ const event: AlertEvent = {
   link: null,
 };
 
+/** A plain webhook channel at this URL. */
+const hook = (target: string) => ({ type: 'webhook' as const, target });
+
 const readBody = (req: IncomingMessage) =>
   new Promise<string>((resolve) => {
     let data = '';
@@ -77,7 +80,7 @@ describe('AlertsService', () => {
   });
 
   it('POSTs the alert as JSON', async () => {
-    const result = await makeService().deliver(`${base}/hook`, event);
+    const result = await makeService().deliver(hook(`${base}/hook`), event);
 
     expect(result).toEqual({
       delivered: true,
@@ -96,7 +99,7 @@ describe('AlertsService', () => {
 
   it('retries a 5xx and succeeds on a later attempt', async () => {
     answers = [503, 500];
-    const result = await makeService().deliver(`${base}/hook`, event);
+    const result = await makeService().deliver(hook(`${base}/hook`), event);
 
     expect(result).toMatchObject({
       delivered: true,
@@ -108,13 +111,13 @@ describe('AlertsService', () => {
 
   it('retries 429 Too Many Requests', async () => {
     answers = [429];
-    const result = await makeService().deliver(`${base}/hook`, event);
+    const result = await makeService().deliver(hook(`${base}/hook`), event);
     expect(result).toMatchObject({ delivered: true, attempts: 2 });
   });
 
   it('gives up after three attempts', async () => {
     answers = [500, 500, 500, 500];
-    const result = await makeService().deliver(`${base}/hook`, event);
+    const result = await makeService().deliver(hook(`${base}/hook`), event);
 
     expect(result).toMatchObject({
       delivered: false,
@@ -127,7 +130,7 @@ describe('AlertsService', () => {
 
   it('does not retry a 404 (the webhook was deleted)', async () => {
     answers = [404];
-    const result = await makeService().deliver(`${base}/hook`, event);
+    const result = await makeService().deliver(hook(`${base}/hook`), event);
 
     expect(result).toMatchObject({
       delivered: false,
@@ -139,7 +142,7 @@ describe('AlertsService', () => {
   });
 
   it('does not follow redirects', async () => {
-    const result = await makeService().deliver(`${base}/redirect`, event);
+    const result = await makeService().deliver(hook(`${base}/redirect`), event);
 
     expect(result).toMatchObject({
       delivered: false,
@@ -150,10 +153,7 @@ describe('AlertsService', () => {
   });
 
   it('retries network errors and reports the cause', async () => {
-    const result = await makeService().deliver(
-      'http://127.0.0.1:59999/hook',
-      event,
-    );
+    const result = await makeService().deliver(hook('http://127.0.0.1:59999/hook'), event);
     expect(result).toMatchObject({
       delivered: false,
       statusCode: null,
@@ -165,7 +165,7 @@ describe('AlertsService', () => {
   it('times out a webhook that never answers', async () => {
     const service = makeService();
     service.retryDelaysMs = []; // one attempt keeps the test fast
-    const result = await service.deliver(`${base}/slow`, event);
+    const result = await service.deliver(hook(`${base}/slow`), event);
     expect(result).toMatchObject({
       delivered: false,
       error: 'Timeout after 300 ms',
@@ -177,7 +177,7 @@ describe('AlertsService', () => {
     answers = [500];
     const service = makeService();
 
-    service.notify(`${base}/hook`, event);
+    service.notify(hook(`${base}/hook`), event);
     expect(received).toHaveLength(0); // nothing sent synchronously
 
     await service.drain();
@@ -186,7 +186,7 @@ describe('AlertsService', () => {
 
   it('refuses a webhook on a private address with BLOCK_PRIVATE_URLS=true, without retrying', async () => {
     const service = makeService({ BLOCK_PRIVATE_URLS: 'true' });
-    expect(await service.deliver(`${base}/hook`, event)).toEqual({
+    expect(await service.deliver(hook(`${base}/hook`), event)).toEqual({
       delivered: false,
       channel: 'webhook',
       statusCode: null,

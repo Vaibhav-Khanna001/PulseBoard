@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { SnakeNamingStrategy } from 'typeorm-naming-strategies';
+import { NotificationChannel } from './channels/notification-channel.entity.js';
 import { CheckResult } from './checks/check-result.entity.js';
 import { IncidentUpdate } from './incidents/incident-update.entity.js';
 import { Incident } from './incidents/incident.entity.js';
@@ -17,6 +18,14 @@ export default new DataSource({
   type: 'postgres',
   url: process.env.DATABASE_URL,
   namingStrategy: new SnakeNamingStrategy(),
-  entities: [Monitor, CheckResult, Incident, IncidentUpdate, CheckRollup, MaintenanceWindow],
+  entities: [
+    Monitor,
+    CheckResult,
+    Incident,
+    IncidentUpdate,
+    CheckRollup,
+    MaintenanceWindow,
+    NotificationChannel,
+  ],
   migrations,
 });

@@ -13,6 +13,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { Incident } from '../src/incidents/incident.entity.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
+import { NotificationChannel } from '../src/channels/notification-channel.entity.js';
 
 const PREFIX = 'api-e2e-';
 const MISSING_ID = '00000000-0000-4000-8000-000000000000';
@@ -48,6 +49,8 @@ describe('REST API (HTTP end to end)', () => {
 
   afterAll(async () => {
     await app.get(DataSource).getRepository(Monitor).delete({ name: Like(`${PREFIX}%`) });
+    const channels = app.get(DataSource).getRepository(NotificationChannel);
+    await channels.delete({ name: Like(`${PREFIX}%`) });
     await app.close();
     target.closeAllConnections();
     target.close();
@@ -295,47 +298,97 @@ describe('REST API (HTTP end to end)', () => {
     expect(['OPERATIONAL', 'PARTIAL_OUTAGE', 'MAJOR_OUTAGE']).toContain(res.body.overall);
   });
 
-  it('stores an alert webhook but never returns its secret URL', async () => {
+  it('stores a channel but never returns its secret URL, and links it to monitors', async () => {
     const secret = 'https://hooks.slack.com/services/T000/B000/secret-token';
-    const m = await createMonitor({ webhookUrl: secret });
-    expect(m).toMatchObject({ alertChannel: 'slack' });
-    expect(m).not.toHaveProperty('webhookUrl');
+    const created = await request(http)
+      .post('/api/channels')
+      .send({ name: `${PREFIX}Ops Slack`, type: 'slack', target: secret })
+      .expect(201);
+    const channel = created.body as { id: string };
+    expect(created.body).toMatchObject({
+      type: 'slack',
+      targetHint: 'hooks.slack.com',
+      events: ['incident', 'degraded', 'slo'],
+      monitorCount: 0,
+      signingSecret: null, // only plain webhooks are signed
+    });
 
-    // Not in any read either: one monitor, the list, or the status page.
+    const m = await createMonitor({ channelIds: [channel.id] });
+    expect(m).toMatchObject({ channels: [{ id: channel.id, name: `${PREFIX}Ops Slack` }] });
+
+    // Not in any read: the channel list, one monitor, the monitor list, or the status page.
     const reads = await Promise.all([
+      request(http).get('/api/channels').expect(200),
       request(http).get(`/api/monitors/${m.id}`).expect(200),
       request(http).get('/api/monitors').expect(200),
       request(http).get('/api/status').expect(200),
     ]);
     for (const res of reads) expect(JSON.stringify(res.body)).not.toContain('secret-token');
-    expect(reads[0].body).toMatchObject({ alertChannel: 'slack' });
+    const listed = (reads[0].body as { id: string; monitorCount: number }[]).find(
+      (c) => c.id === channel.id,
+    );
+    expect(listed).toMatchObject({ monitorCount: 1 });
 
-    // Still stored, so alerts can be sent.
-    const stored = await app.get(DataSource).getRepository(Monitor).findOneByOrFail({ id: m.id });
-    expect(stored.webhookUrl).toBe(secret);
-
-    // Other edits keep it; null (or a blank field) removes it.
+    // Other edits keep the link; [] removes it; unknown ids are refused.
     const renamed = await request(http)
       .patch(`/api/monitors/${m.id}`)
       .send({ name: `${PREFIX}renamed` })
       .expect(200);
-    expect(renamed.body).toMatchObject({ alertChannel: 'slack' });
+    expect(renamed.body.channels).toHaveLength(1);
     const cleared = await request(http)
       .patch(`/api/monitors/${m.id}`)
-      .send({ webhookUrl: '' })
+      .send({ channelIds: [] })
       .expect(200);
-    expect(cleared.body).toMatchObject({ alertChannel: null });
-
-    await request(http)
+    expect(cleared.body.channels).toEqual([]);
+    const unknown = await request(http)
       .patch(`/api/monitors/${m.id}`)
-      .send({ webhookUrl: 'not a url' })
+      .send({ channelIds: [MISSING_ID] })
       .expect(400);
+    expect(unknown.body.message).toBe('channelIds contains an unknown channel');
+
+    // Deleting a channel unlinks it.
+    const relink = { channelIds: [channel.id] };
+    await request(http).patch(`/api/monitors/${m.id}`).send(relink).expect(200);
+    await request(http).delete(`/api/channels/${channel.id}`).expect(204);
+    const after = await request(http).get(`/api/monitors/${m.id}`).expect(200);
+    expect(after.body.channels).toEqual([]);
+    await request(http).delete(`/api/channels/${channel.id}`).expect(404);
   });
 
-  it('sends a test alert and reports the delivery', async () => {
+  it('validates channels', async () => {
+    const bad = async (body: Record<string, unknown>) =>
+      (await request(http).post('/api/channels').send(body).expect(400)).body.message as unknown;
+    const ok = { name: `${PREFIX}c`, type: 'webhook', target: 'https://hook.example/x' };
+    expect(await bad({ ...ok, type: 'pager' })).toContain(
+      'type must be one of the following values: slack, discord, webhook',
+    );
+    expect(await bad({ ...ok, target: 'not a url' })).toEqual(['target must be an http(s) URL']);
+    expect(await bad({ ...ok, type: 'slack' })).toEqual([
+      'A slack channel needs a https://hooks.slack.com/… URL',
+    ]);
+    expect(await bad({ ...ok, events: ['pages'] })).toContain(
+      'each value in events must be one of the following values: incident, degraded, slo',
+    );
+    expect(await bad({ ...ok, events: [] })).toContain('events must contain at least 1 elements');
+  });
+
+  it('gives a plain webhook channel a signing secret, once', async () => {
+    const res = await request(http)
+      .post('/api/channels')
+      .send({ name: `${PREFIX}hook`, type: 'webhook', target: targetUrl, events: ['incident'] })
+      .expect(201);
+    expect(res.body.signingSecret).toMatch(/^whsec_[0-9a-f]{64}$/);
+    const list = await request(http).get('/api/channels').expect(200);
+    expect(JSON.stringify(list.body)).not.toContain(res.body.signingSecret as string);
+  });
+
+  it('sends a test alert to a channel and reports the delivery', async () => {
     // The local target server answers 200 to any request, so it can act as the webhook.
-    const m = await createMonitor({ webhookUrl: targetUrl });
-    const res = await request(http).post(`/api/monitors/${m.id}/alerts/test`).expect(200);
+    const created = await request(http)
+      .post('/api/channels')
+      .send({ name: `${PREFIX}test hook`, type: 'webhook', target: targetUrl })
+      .expect(201);
+    const res = await request(http).post(`/api/channels/${created.body.id}/test`).expect(200);
     expect(res.body).toEqual({
       delivered: true,
       channel: 'webhook',
@@ -343,11 +396,7 @@ describe('REST API (HTTP end to end)', () => {
       error: null,
       attempts: 1,
     });
-
-    const without = await createMonitor();
-    const err = await request(http).post(`/api/monitors/${without.id}/alerts/test`).expect(400);
-    expect(err.body.message).toBe('Monitor has no alert webhook');
-    await request(http).post(`/api/monitors/${MISSING_ID}/alerts/test`).expect(404);
+    await request(http).post(`/api/channels/${MISSING_ID}/test`).expect(404);
   });
 
   it('serves embeddable SVG badges for public, active monitors only', async () => {

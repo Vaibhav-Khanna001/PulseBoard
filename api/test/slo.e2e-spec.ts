@@ -7,6 +7,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource, Like } from 'typeorm';
 import { CheckResult } from '../src/checks/check-result.entity.js';
 import { createDataSource, typeOrmOptions } from '../src/database.config.js';
+import type { ChannelType } from '../src/alerts/alert-message.js';
+import { NotificationChannel } from '../src/channels/notification-channel.entity.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
 import { ChecksModule } from '../src/checks/checks.module.js';
 import { IncidentsModule } from '../src/incidents/incidents.module.js';
@@ -49,6 +51,12 @@ describe('SloService (PostgreSQL)', () => {
   });
 
   afterAll(() => moduleRef.close());
+
+  /** A notification channel to link to monitors. */
+  const channel = (target: string, type: ChannelType = 'webhook') =>
+    dataSource
+      .getRepository(NotificationChannel)
+      .save({ name: `${PREFIX}${type}`, type, target, events: ['incident', 'degraded', 'slo'] });
 
   const createMonitor = (
     name: string,
@@ -168,7 +176,7 @@ describe('SloService (PostgreSQL)', () => {
     it('pages once when the budget burns fast, then sends the all-clear', async () => {
       const notify = vi.spyOn(moduleRef.get(AlertsService), 'notify').mockImplementation(() => {});
       const job = moduleRef.get(SloAlertService);
-      const m = await createMonitor('alert', 99, { webhookUrl: WEBHOOK });
+      const m = await createMonitor('alert', 99, { channels: [await channel(WEBHOOK, 'slack')] });
       await insertChecks(m.id, burst);
 
       await job.evaluate();
@@ -191,7 +199,7 @@ describe('SloService (PostgreSQL)', () => {
       notify.mockRestore();
     });
 
-    it('tracks the level without a webhook, and clears it when the SLO is removed', async () => {
+    it('tracks the level without channels, and clears it when the SLO is removed', async () => {
       const notify = vi.spyOn(moduleRef.get(AlertsService), 'notify').mockImplementation(() => {});
       const job = moduleRef.get(SloAlertService);
       const m = await createMonitor('silent');

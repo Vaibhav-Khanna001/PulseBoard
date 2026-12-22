@@ -1,13 +1,13 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { ALERT_CHANNELS } from '../alert-message.js';
-import type { AlertChannel } from '../alert-message.js';
+import { CHANNEL_TYPES } from '../alert-message.js';
+import type { ChannelType } from '../alert-message.js';
 
-/** Outcome of sending an alert to a monitor's webhook. */
+/** Outcome of sending an alert to a notification channel. */
 export class AlertDeliveryDto {
   delivered: boolean;
 
-  @ApiProperty({ enum: ALERT_CHANNELS })
-  channel: AlertChannel;
+  @ApiProperty({ enum: CHANNEL_TYPES })
+  channel: ChannelType;
 
   /** HTTP status of the last attempt; null if the webhook never answered. */
   @ApiProperty({ type: 'integer', nullable: true })

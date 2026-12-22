@@ -3,6 +3,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import type { AlertEvent } from '../alerts/alert-message.js';
 import { AlertsService } from '../alerts/alerts.service.js';
+import type { DeliveryTarget } from '../alerts/alerts.service.js';
+import { ChannelsService } from '../channels/channels.service.js';
 import { Incident } from '../incidents/incident.entity.js';
 import { checkDuration, checksTotal } from '../metrics/metrics.js';
 import { Monitor } from '../monitors/monitor.entity.js';
@@ -28,8 +30,8 @@ export class CheckRunnerService {
    * change and the incident are saved together, and two checks of the same
    * monitor finishing at once cannot both open an incident.
    *
-   * If an incident opened or resolved and the monitor has a webhook, an alert is
-   * queued only after the transaction commits, so an alert can never announce a
+   * If an incident opened or resolved, an alert to each of the monitor's channels
+   * is queued only after the transaction commits, so an alert can never announce a
    * change that was rolled back, and a slow webhook never holds the row lock.
    *
    * Returns null if the monitor was deleted in the meantime.
@@ -86,14 +88,15 @@ export class CheckRunnerService {
         }
       }
 
-      return { check, alert, webhookUrl: locked.webhookUrl };
+      const targets: DeliveryTarget[] = alert
+        ? await ChannelsService.targetsFor(em, monitorId, 'incident')
+        : [];
+      return { check, alert, targets };
     });
 
     if (!recorded) return null;
     // The transaction has committed: now it is safe to tell the outside world.
-    if (recorded.alert && recorded.webhookUrl) {
-      this.alerts.notify(recorded.webhookUrl, recorded.alert);
-    }
+    for (const target of recorded.targets) this.alerts.notify(target, recorded.alert!);
     return recorded.check;
   }
 

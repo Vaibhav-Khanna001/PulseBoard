@@ -7,6 +7,7 @@ import { DataSource, In } from 'typeorm';
 import { createDataSource, typeOrmOptions } from '../src/database.config.js';
 import { demoCatalog } from '../src/demo/demo-catalog.js';
 import { DEMO_MAINTENANCE_TITLE, DemoSeedService } from '../src/demo/demo-seed.service.js';
+import { NotificationChannel } from '../src/channels/notification-channel.entity.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
 
 describe('DemoSeedService (PostgreSQL)', () => {
@@ -23,7 +24,7 @@ describe('DemoSeedService (PostgreSQL)', () => {
           useFactory: typeOrmOptions,
           dataSourceFactory: createDataSource,
         }),
-        TypeOrmModule.forFeature([Monitor]),
+        TypeOrmModule.forFeature([Monitor, NotificationChannel]),
       ],
     }).compile();
     dataSource = moduleRef.get(DataSource);

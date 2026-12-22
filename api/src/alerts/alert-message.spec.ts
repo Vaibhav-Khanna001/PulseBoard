@@ -1,6 +1,5 @@
 import {
   buildPayload,
-  detectChannel,
   formatDuration,
   summary,
 } from './alert-message.js';
@@ -23,19 +22,6 @@ const resolved: AlertEvent = {
   type: 'incident.resolved',
   resolvedAt: new Date('2026-01-01T10:02:10Z'),
 };
-
-describe('detectChannel', () => {
-  it.each([
-    ['https://hooks.slack.com/services/T0/B0/xyz', 'slack'],
-    ['https://discord.com/api/webhooks/123/abc', 'discord'],
-    ['https://discordapp.com/api/webhooks/123/abc', 'discord'],
-    ['https://discord.com/channels/123', 'webhook'], // not a webhook path
-    ['https://hooks.slack.com.evil.example/services/x', 'webhook'], // look-alike host
-    ['https://example.com/hooks/pulse', 'webhook'],
-  ])('%s -> %s', (url, channel) => {
-    expect(detectChannel(url)).toBe(channel);
-  });
-});
 
 describe('formatDuration', () => {
   it.each([

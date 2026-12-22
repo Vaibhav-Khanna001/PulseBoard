@@ -1,6 +1,9 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -8,7 +11,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
-  IsUrl,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -157,18 +160,11 @@ export class CreateMonitorDto {
   @IsBoolean()
   isPublic?: boolean;
 
-  /**
-   * Incident alerts are POSTed here: a Slack or Discord incoming webhook, or any
-   * URL that accepts JSON. Write-only: responses show `alertChannel` instead.
-   * Send null (or an empty string) to turn alerts off.
-   */
-  @Transform(blankToNull)
+  /** Notification channels that receive this monitor's alerts; [] turns alerts off. */
   @IsOptional()
-  @IsUrl(
-    { require_tld: false, require_protocol: true, protocols: ['http', 'https'] },
-    { message: 'webhookUrl must be an http(s) URL' },
-  )
-  @MaxLength(2048)
-  @ApiPropertyOptional({ type: 'string', nullable: true, writeOnly: true })
-  webhookUrl?: string | null;
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  channelIds?: string[];
 }
