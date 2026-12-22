@@ -18,6 +18,7 @@
 
 <p>
   <a href="#quick-start">Quick start</a> ·
+  <a href="#deploying">Deploying</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#engineering-highlights">Engineering highlights</a> ·
@@ -45,6 +46,7 @@ Small teams usually learn that their site is down from a customer. Hosted monito
 - **Analytics:** uptime %, average and p95 latency, and latency over the last hour, day or week.
 - **Public status page** at `/status`: an overall health banner and an uptime bar per service. It never exposes internal URLs.
 - **Monitor controls:** pause, resume and "check now" for every monitor.
+- **Safe to run in public:** an optional admin password protects every change while anyone can browse, private and internal addresses are refused, and check history older than 30 days is deleted.
 - **Demo mode:** seeds real services plus simulated flaky and failing ones, so the dashboard shows activity within seconds.
 - **API docs:** generated with Swagger at `/api/docs`.
 
@@ -141,9 +143,11 @@ With three replicas, every shortest gap is at least the monitor's interval, so n
 | **Production-shaped containers** | Multi-stage images (API 353 MB, web 73 MB) and a non-root API user. nginx serves the SPA, caches hashed assets for a year and reverse-proxies `/api`, so the app is same-origin and needs no CORS. It resolves the API through Docker's DNS on each request, so it keeps working when the API container is replaced or scaled. Health checks and `depends_on: service_healthy` start the services in order: db, then api, then web. Once the images are built, every public monitor is green about 25 seconds after `docker compose up`. |
 | **A UI that never overstates health** | Minutes where every check failed, or where no checks ran, show as gaps in the latency chart, not as zeros. When the API stops responding, the "Live" indicator switches to "Reconnecting", and pages keep their last data with a notice, then recover on their own. Validation rules live only on the server, and the form shows its messages. |
 | **Small public bundle** | The detail page, the only one with charts, is lazy-loaded. The dashboard and public status page download 100 kB of gzipped JavaScript instead of 218 kB. |
+| **Writes locked by default** | With `ADMIN_PASSWORD` set, a global guard requires a token on every request that changes data, including routes added later; reads stay public. Tokens are HMAC-signed with Node's `crypto` (no auth library), compared in constant time, and expire after 12 hours. Ten failed logins lock login for 15 minutes. |
+| **SSRF guard** | The server fetches URLs that users supply, so with `BLOCK_PRIVATE_URLS=true` it resolves each host and refuses private, loopback and link-local addresses, including the cloud metadata endpoint. Redirects are followed one hop at a time so a public URL cannot redirect into the private network. |
 | **Safe public surface** | `/status` returns only the monitors marked public, and never their URLs. |
 | **Typed end to end** | TypeScript `strict` in both apps, with no `any`. The OpenAPI document is generated from the DTOs, and whole numbers are typed as integers. |
-| **CI on every push** | GitHub Actions runs lint, type checks, builds and all 115 tests (the integration tests against a PostgreSQL 16 service container), then builds both Docker images, starts the whole stack and smoke-tests it through nginx. |
+| **CI on every push** | GitHub Actions runs lint, type checks, builds and all 152 tests (the integration tests against a PostgreSQL 16 service container), then builds both Docker images, starts the whole stack and smoke-tests it through nginx. |
 
 ## Tech stack
 
@@ -152,7 +156,7 @@ With three replicas, every shortest gap is at least the monitor's interval, so n
 | Frontend | React 19, TypeScript, Vite 8, TanStack Query, React Router, Recharts, Tailwind CSS |
 | Backend | NestJS 12 (ESM), TypeORM, @nestjs/schedule, class-validator, Swagger |
 | Database | PostgreSQL 16 |
-| Infrastructure | Docker, Docker Compose, Nginx |
+| Infrastructure | Docker, Docker Compose, Nginx; Render and Neon for the free deployment |
 | Quality | Vitest, Supertest, oxlint (type-aware), TypeScript strict, GitHub Actions |
 
 ## Data model
@@ -204,14 +208,16 @@ Indexes:
 
 ## Testing
 
-115 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks.
+152 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks.
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| Unit (`npm test`) | 76 | The incident state machine; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord and plain webhooks; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
+| Unit (`npm test`) | 107 | The incident state machine; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord and plain webhooks; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
 | Job claiming | 3 | Eight concurrent claimers over 200 due monitors never receive the same monitor. Paused and not-yet-due monitors are skipped. |
 | Check recording | 7 | A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. One alert is sent when the incident opens and one when it resolves, none without a webhook, and an unreachable webhook never affects the recorded check. |
 | Stats SQL | 12 | Exact uptime, average and p95 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. |
+| Admin auth | 5 | With a password set, reads stay public, changes without a valid token get 401, and a token from login allows create, update and delete. |
+| Retention | 1 | Check results older than 30 days are deleted and newer ones kept. |
 | HTTP end to end | 17 | The whole app over HTTP: health, validation messages, 400 and 404 handling, pause and resume, "check now", webhook URLs never returned, test alerts, the status page never leaking URLs, cascade delete and the OpenAPI document. |
 
 ```bash
@@ -228,6 +234,8 @@ All routes are under `/api`. Full interactive docs are at `/api/docs`, and the O
 | Method | Endpoint | Description |
 |---|---|---|
 | GET | `/health` | Liveness and database check |
+| GET | `/auth` | Whether changes need the admin password |
+| POST | `/auth/login` | Exchange the admin password for a token valid for 12 hours |
 | GET | `/monitors` | All monitors with 24h uptime and their last 30 checks |
 | POST | `/monitors` | Create a monitor |
 | GET | `/monitors/:id` | Get one monitor |
@@ -248,6 +256,8 @@ curl -X POST http://localhost:8080/api/monitors \
   -d '{"name":"My API","url":"https://example.com/health","intervalSeconds":30,
        "webhookUrl":"https://hooks.slack.com/services/..."}'
 ```
+
+When `ADMIN_PASSWORD` is set, every request that changes data needs `Authorization: Bearer <token>` from `POST /api/auth/login`.
 
 `webhookUrl` is optional and write-only: responses show `alertChannel` (`slack`, `discord`, `webhook` or `null`) instead. Send `null` to turn alerts off.
 
@@ -274,7 +284,24 @@ The dev servers and the full Docker stack can run at the same time: in Docker th
 | `DB_SYNC` | `true` | Sync the schema from the entities (development) |
 | `DEMO_MODE` | `true` | Seeds demo monitors and enables the `/api/demo/*` endpoints |
 | `WEB_PORT` | `8080` | Host port for the Docker stack (nginx) |
+| `ADMIN_PASSWORD` | unset | When set, every change needs this password (via `/api/auth/login`); reads stay public. Unset means anyone can make changes |
+| `BLOCK_PRIVATE_URLS` | `false` | `true` refuses monitor and webhook URLs that resolve to private, loopback or link-local addresses. Turn it on for any public deployment |
 | `PUBLIC_URL` | unset | Where PulseBoard is served, e.g. `https://status.example.com`. Alerts then link to the monitor's page |
+
+## Deploying
+
+PulseBoard deploys for free on [Render](https://render.com) (API and web app) with [Neon](https://neon.com) (PostgreSQL), from the [`render.yaml`](render.yaml) Blueprint.
+
+1. **Database.** Create a Neon project in the region closest to your Render region (the Blueprint uses Singapore). Copy the **direct** connection string, not the pooled one, and change `sslmode=require` to `sslmode=verify-full`.
+2. **Blueprint.** In Render, choose **New > Blueprint**, connect this repository and apply it. Render asks for two secrets:
+   - `DATABASE_URL`: the Neon connection string.
+   - `ADMIN_PASSWORD`: a long random password, for example from `openssl rand -base64 24`.
+3. **API address.** If Render gave the API a URL other than `pulseboard-api.onrender.com`, update the `/api/*` rewrite in `render.yaml` and push.
+4. **Open the static site's URL.** The demo monitors appear within a minute. Use **Admin login** to add your own.
+
+The Blueprint turns on what a public instance needs: the admin password, `BLOCK_PRIVATE_URLS=true`, and deploys that wait for CI to pass (`autoDeployTrigger: checksPass`). The React app is a static site; Render proxies `/api/*` to the API, so the browser still calls a relative `/api` path and no CORS is needed.
+
+**Free-tier behaviour.** Render's free API sleeps after 15 minutes without visitors and takes about a minute to wake up, and the app tells visitors so while they wait. Checks run only while it is awake, so the history has gaps. An external pinger could keep it awake, but the scheduler queries the database every 5 seconds, so Neon's free compute allowance (100 CU-hours a month) would run out after about two weeks. A paid instance, or a database without a compute-hour limit, removes both limits.
 
 ## Troubleshooting
 
@@ -302,13 +329,15 @@ The dev servers and the full Docker stack can run at the same time: in Docker th
 PulseBoard/
 ├── .github/workflows/      CI: lint, tests, Docker build and smoke test
 ├── docker-compose.yml      db, api and web, with health checks
+├── render.yaml             free deployment on Render (with Neon for PostgreSQL)
 ├── docs/                   screenshots
 ├── api/                    NestJS: REST API and check scheduler
 │   ├── Dockerfile          multi-stage, runs as a non-root user
 │   ├── src/
 │   │   ├── main.ts         bootstrap; app.setup.ts holds the shared HTTP setup
+│   │   ├── auth/           admin password, signed tokens, guard on every change
 │   │   ├── monitors/       entity, DTOs, CRUD, job claiming
-│   │   ├── checks/         checker, scheduler, incident state machine
+│   │   ├── checks/         checker, scheduler, incident state machine, SSRF guard, retention
 │   │   ├── alerts/         webhook formats (Slack, Discord, JSON) and delivery
 │   │   ├── incidents/
 │   │   ├── stats/          SQL analytics and the public status endpoint
@@ -330,9 +359,9 @@ These choices were deliberate, to keep the first version small:
 
 - **Polling, not push.** The UI refreshes every 10 s through TanStack Query, which is simple and cache-friendly. Server-Sent Events are the next step.
 - **Schema sync instead of migrations.** TypeORM `synchronize` keeps the first version simple. Production would run versioned migrations with `DB_SYNC=false`.
-- **No authentication.** PulseBoard assumes a single team self-hosting it on a private network. JWT auth on write routes is planned, and `/status` stays public.
-- **Check history grows without limit.** That is fine for a demo. Production would roll up old checks or partition `check_results` by month.
-- **SSRF.** The server fetches URLs that users supply, both monitors and alert webhooks. A multi-tenant deployment would have to block private and loopback addresses. Demo mode needs `localhost`, so it allows them.
+- **One admin, not user accounts.** A single password protects changes, which suits one team. The login lockout counts failures for the whole server rather than per client, so an attack also locks the admin out for 15 minutes.
+- **Raw checks are kept for 30 days, then deleted.** Long-term trends would need hourly roll-ups, or `check_results` partitioned by month.
+- **The SSRF guard checks addresses before connecting.** A DNS server that answers differently a moment later (DNS rebinding) could get past it; pinning the checked address in the HTTP client would close that gap. Off by default, because self-hosters often monitor services on their own network.
 - **Alerts are delivered in-process.** Retries cover transient failures, but an alert still in flight when the process crashes is lost. A transactional outbox table would make delivery durable.
 - **Scheduler in the API process.** This is fine at this scale, and replicas already share the work safely. Claiming happens in SQL, so moving it to a separate worker is a deployment change, not a rewrite.
 
@@ -340,9 +369,8 @@ These choices were deliberate, to keep the first version small:
 - Migrations
 - Durable alert delivery (outbox)
 - Live updates over SSE
-- Data retention
-- SSRF guard
-- Authentication
+- Per-user accounts and roles
+- Hourly roll-ups for long-term history
 
 ## License
 
