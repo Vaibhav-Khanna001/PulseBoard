@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { IncidentsService } from '../incidents/incidents.service.js';
 import type { CheckResult } from '../checks/check-result.entity.js';
 import type { MonitorStatus } from '../monitors/monitor.types.js';
 import type {
@@ -30,7 +31,10 @@ export const STATUS_PAGE_DAYS = 90;
  */
 @Injectable()
 export class StatsService {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly incidentsService: IncidentsService,
+  ) {}
 
   async assertMonitorExists(monitorId: string): Promise<void> {
     const rows: unknown[] = await this.dataSource.query('SELECT 1 FROM monitors WHERE id = $1', [
@@ -155,8 +159,8 @@ export class StatsService {
   }
 
   /** Incident history, newest first; ongoing incidents count their duration up to now. */
-  incidents(monitorId: string, limit = 50): Promise<IncidentDto[]> {
-    return this.dataSource.query(
+  async incidents(monitorId: string, limit = 50): Promise<IncidentDto[]> {
+    const rows: Omit<IncidentDto, 'updates'>[] = await this.dataSource.query(
       `SELECT id, started_at AS "startedAt", resolved_at AS "resolvedAt", cause,
               extract(epoch FROM coalesce(resolved_at, now()) - started_at)::int AS "durationSeconds"
          FROM incidents
@@ -165,6 +169,12 @@ export class StatsService {
         LIMIT $2`,
       [monitorId, limit],
     );
+    return this.withUpdates(rows);
+  }
+
+  private async withUpdates<T extends { id: string }>(rows: T[]) {
+    const updates = await this.incidentsService.updatesFor(rows.map((r) => r.id));
+    return rows.map((r) => ({ ...r, updates: updates.get(r.id) ?? [] }));
   }
 
   /** 24-hour uptime % for many monitors in one query. Monitors without checks are absent. */

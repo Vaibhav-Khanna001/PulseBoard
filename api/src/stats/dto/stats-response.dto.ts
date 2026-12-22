@@ -1,3 +1,4 @@
+import { IncidentUpdate } from '../../incidents/incident-update.entity.js';
 // Response shapes, as classes so Swagger can document them.
 import { ApiProperty } from '@nestjs/swagger';
 import { MONITOR_STATUSES } from '../../monitors/monitor.types.js';
@@ -62,6 +63,9 @@ export class IncidentDto {
   /** Length of the incident; counts up to now while it is ongoing. */
   @ApiProperty({ type: 'integer' })
   durationSeconds: number;
+  /** Messages the team posted on the incident, oldest first. */
+  @ApiProperty({ type: [IncidentUpdate] })
+  updates: IncidentUpdate[];
 }
 
 export class DailyUptimeDto {

@@ -11,6 +11,7 @@ import type { App } from 'supertest/types.js';
 import { DataSource, Like } from 'typeorm';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
+import { Incident } from '../src/incidents/incident.entity.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
 
 const PREFIX = 'api-e2e-';
@@ -59,6 +60,40 @@ describe('REST API (HTTP end to end)', () => {
       .expect(201);
     return res.body as MonitorBody;
   };
+
+  it('posts and deletes updates on an incident timeline, oldest first', async () => {
+    const monitor = await createMonitor();
+    const incident = await app.get(DataSource).getRepository(Incident).save({
+      monitorId: monitor.id,
+      startedAt: new Date(),
+      cause: 'HTTP 500',
+    });
+    const post = (body: Record<string, unknown>) =>
+      request(http).post(`/api/incidents/${incident.id}/updates`).send(body);
+
+    const first = await post({ status: 'INVESTIGATING', message: '  Looking into errors.  ' });
+    expect(first.status).toBe(201);
+    expect(first.body).toMatchObject({ status: 'INVESTIGATING', message: 'Looking into errors.' });
+    await post({ status: 'IDENTIFIED', message: 'A bad deploy; rolling back.' }).expect(201);
+    await post({ status: 'FIXED', message: 'x' }).expect(400);
+    await post({ status: 'MONITORING', message: '   ' }).expect(400);
+    await post({ status: 'MONITORING', message: 'x'.repeat(2001) }).expect(400);
+    await request(http)
+      .post(`/api/incidents/${MISSING_ID}/updates`)
+      .send({ status: 'MONITORING', message: 'x' })
+      .expect(404);
+
+    const list = await request(http).get(`/api/monitors/${monitor.id}/incidents`).expect(200);
+    const updates = (list.body as { updates: { status: string; id: string }[] }[])[0].updates;
+    expect(updates.map((u) => u.status)).toEqual(['INVESTIGATING', 'IDENTIFIED']);
+
+    await request(http)
+      .delete(`/api/incidents/${incident.id}/updates/${updates[0].id}`)
+      .expect(204);
+    await request(http)
+      .delete(`/api/incidents/${incident.id}/updates/${updates[0].id}`)
+      .expect(404);
+  });
 
   it('reports health, including the database', async () => {
     const res = await request(http).get('/api/health').expect(200);

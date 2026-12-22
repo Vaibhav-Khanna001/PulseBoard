@@ -3,6 +3,7 @@ import { MonitorTypes1797971466115 } from './1797971466115-MonitorTypes.js';
 import { HourlyRollups1797972964446 } from './1797972964446-HourlyRollups.js';
 import { DegradedStatus1797974202478 } from './1797974202478-DegradedStatus.js';
 import { SloTargets1797974671856 } from './1797974671856-SloTargets.js';
+import { IncidentUpdates1797975872002 } from './1797975872002-IncidentUpdates.js';
 
 /** Every migration, oldest first. The app runs pending ones at start-up (database.config.ts). */
 export const migrations = [
@@ -11,4 +12,5 @@ export const migrations = [
   HourlyRollups1797972964446,
   DegradedStatus1797974202478,
   SloTargets1797974671856,
+  IncidentUpdates1797975872002,
 ];
