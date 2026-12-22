@@ -178,6 +178,33 @@ describe('StatsService (PostgreSQL)', () => {
       expect(await stats.monitorStats(m.id, '7d')).toMatchObject({ totalChecks: 0 });
     });
 
+    it('gives the status page 90 UTC days per monitor, oldest first, null when empty', async () => {
+      const m = await createMonitor('rollup-daily');
+      const now = new Date();
+      const today = now.toISOString().slice(0, 10);
+      // Noon UTC three days ago, so the two checks never straddle midnight.
+      const noon = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 3, 12);
+      const threeDaysAgo = new Date(noon).toISOString().slice(0, 10);
+      const ago = (Date.now() - noon) / 60_000;
+      await insertChecks(m.id, [
+        { minutesAgo: ago, isUp: true, ms: 10 },
+        { minutesAgo: ago - 1, isUp: false },
+        { minutesAgo: 0, isUp: true, ms: 10 },
+      ]);
+      await dataSource.query('DELETE FROM check_rollups_hourly');
+      await moduleRef.get(RollupService).rollUp();
+
+      const { days, uptimePct } = (await stats.dailyUptime([m.id])).get(m.id)!;
+      expect(days).toHaveLength(90);
+      expect(days.at(-1)).toEqual({ date: today, uptimePct: 100 });
+      expect(days.find((d) => d.date === threeDaysAgo)).toEqual({
+        date: threeDaysAgo,
+        uptimePct: 50,
+      });
+      expect(days.filter((d) => d.uptimePct !== null)).toHaveLength(2);
+      expect(uptimePct).toBe(66.67);
+    });
+
     it('returns nulls, not zeros, without roll-ups', async () => {
       const m = await createMonitor('rollup-empty');
       expect(await stats.monitorStats(m.id, '90d')).toEqual({
@@ -268,7 +295,7 @@ describe('StatsService (PostgreSQL)', () => {
 
       expect(page.monitors.map((m) => m.id)).toEqual([shown.id]);
       expect(Object.keys(page.monitors[0]).sort()).toEqual(
-        ['id', 'name', 'recent', 'status', 'uptime24h'].sort(),
+        ['days', 'id', 'name', 'recent', 'status', 'uptime24h', 'uptime90d'].sort(),
       );
       expect(JSON.stringify(page)).not.toContain('example.com');
     });

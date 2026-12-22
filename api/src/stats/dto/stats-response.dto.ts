@@ -51,6 +51,14 @@ export class IncidentDto {
   durationSeconds: number;
 }
 
+export class DailyUptimeDto {
+  /** UTC day, YYYY-MM-DD. */
+  date: string;
+  /** Share of successful checks that day, 0–100; null when there were no checks. */
+  @ApiProperty({ type: 'number', nullable: true })
+  uptimePct: number | null;
+}
+
 export class StatusPageMonitorDto {
   id: string;
   name: string;
@@ -60,6 +68,11 @@ export class StatusPageMonitorDto {
   uptime24h: number | null;
   /** Results of the latest checks (up to 60), oldest first. */
   recent: boolean[];
+  /** Share of successful checks in the last 90 days, from hourly roll-ups. */
+  @ApiProperty({ type: 'number', nullable: true })
+  uptime90d: number | null;
+  /** The last 90 UTC days, oldest first; today is last and still in progress. */
+  days: DailyUptimeDto[];
 }
 
 export class StatusPageDto {

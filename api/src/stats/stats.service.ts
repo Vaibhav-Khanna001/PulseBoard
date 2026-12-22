@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import type { CheckResult } from '../checks/check-result.entity.js';
 import type { MonitorStatus } from '../monitors/monitor.types.js';
 import type {
+  DailyUptimeDto,
   IncidentDto,
   MonitorStatsDto,
   SeriesPointDto,
@@ -14,6 +15,8 @@ import type { OverallStatus, StatsRange } from './stats.types.js';
 
 /** How many recent checks each monitor's uptime bar shows on the status page. */
 const STATUS_PAGE_CHECKS = 60;
+/** Days of history per monitor on the status page, today included. */
+export const STATUS_PAGE_DAYS = 90;
 
 /**
  * Analytics computed in PostgreSQL, not in JavaScript. Every query reads
@@ -174,6 +177,46 @@ export class StatsService {
   }
 
   /**
+   * Daily uptime for the last `STATUS_PAGE_DAYS` UTC days per monitor, from the
+   * hourly roll-ups, plus the uptime over all of them. Every day is present;
+   * days without checks are null, never 0%. One query: days are generated in
+   * SQL and joined to each monitor's roll-ups through the primary key.
+   */
+  async dailyUptime(
+    monitorIds: string[],
+  ): Promise<Map<string, { days: DailyUptimeDto[]; uptimePct: number | null }>> {
+    const result = new Map<string, { days: DailyUptimeDto[]; uptimePct: number | null }>();
+    if (monitorIds.length === 0) return result;
+    const rows: { monitorId: string; date: string; checks: number; up: number }[] =
+      await this.dataSource.query(
+        `SELECT m.id AS "monitorId", d.day::date::text AS date,
+                coalesce(sum(r.checks), 0)::int AS checks, coalesce(sum(r.up_checks), 0)::int AS up
+           FROM unnest($1::uuid[]) AS m(id)
+          CROSS JOIN generate_series((now() AT TIME ZONE 'UTC')::date - ($2::int - 1),
+                                     (now() AT TIME ZONE 'UTC')::date, interval '1 day') AS d(day)
+           LEFT JOIN check_rollups_hourly r
+                  ON r.monitor_id = m.id
+                 AND r.hour >= d.day AT TIME ZONE 'UTC'
+                 AND r.hour < (d.day + interval '1 day') AT TIME ZONE 'UTC'
+          GROUP BY m.id, d.day
+          ORDER BY m.id, d.day`,
+        [monitorIds, STATUS_PAGE_DAYS],
+      );
+    const pct = (up: number, checks: number) =>
+      checks === 0 ? null : Math.round((10_000 * up) / checks) / 100;
+    const totals = new Map<string, { checks: number; up: number }>();
+    for (const row of rows) {
+      const entry = result.get(row.monitorId) ?? { days: [], uptimePct: null };
+      entry.days.push({ date: row.date, uptimePct: pct(row.up, row.checks) });
+      result.set(row.monitorId, entry);
+      const total = totals.get(row.monitorId) ?? { checks: 0, up: 0 };
+      totals.set(row.monitorId, { checks: total.checks + row.checks, up: total.up + row.up });
+    }
+    for (const [id, total] of totals) result.get(id)!.uptimePct = pct(total.up, total.checks);
+    return result;
+  }
+
+  /**
    * Data for the public status page: public monitors that are not paused.
    * Never includes monitor URLs, which may point at internal hosts.
    */
@@ -186,9 +229,10 @@ export class StatsService {
           ORDER BY name`,
       );
     const ids = monitors.map((m) => m.id);
-    const [uptime, recent] = await Promise.all([
+    const [uptime, recent, daily] = await Promise.all([
       this.uptime24h(ids),
       this.recentByMonitor(ids, STATUS_PAGE_CHECKS),
+      this.dailyUptime(ids),
     ]);
 
     return {
@@ -198,6 +242,8 @@ export class StatsService {
         ...m,
         uptime24h: uptime.get(m.id) ?? null,
         recent: recent.get(m.id) ?? [],
+        uptime90d: daily.get(m.id)?.uptimePct ?? null,
+        days: daily.get(m.id)?.days ?? [],
       })),
     };
   }
