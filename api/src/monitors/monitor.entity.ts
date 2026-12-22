@@ -12,17 +12,20 @@ import { Exclude, Expose } from 'class-transformer';
 import { ALERT_CHANNELS, detectChannel } from '../alerts/alert-message.js';
 import type { AlertChannel } from '../alerts/alert-message.js';
 import {
+  DNS_RECORD_TYPES,
   MONITOR_LIMITS as L,
   MONITOR_METHODS,
   MONITOR_STATUSES,
+  MONITOR_TYPES,
 } from './monitor.types.js';
-import type { MonitorMethod, MonitorStatus } from './monitor.types.js';
+import type { DnsRecordType, MonitorMethod, MonitorStatus, MonitorType } from './monitor.types.js';
 
 @Entity('monitors')
 // The scheduler's queue: "active monitors whose next_check_at has passed".
 @Index('idx_monitors_due', ['nextCheckAt'], { where: '"is_active" = true' })
 // Defence in depth: the database rejects bad values even if a code path skips DTO validation.
 @Check('chk_monitors_method', `"method" IN ('GET', 'HEAD')`)
+@Check('chk_monitors_type', `"type" IN (${MONITOR_TYPES.map((t) => `'${t}'`).join(', ')})`)
 @Check(
   'chk_monitors_interval',
   `"interval_seconds" BETWEEN ${L.intervalSeconds.min} AND ${L.intervalSeconds.max}`,
@@ -42,8 +45,66 @@ export class Monitor {
   @Column({ type: 'varchar', length: L.nameMaxLength })
   name: string;
 
+  @ApiProperty({ enum: MONITOR_TYPES })
+  @Column({ type: 'varchar', length: 10, default: 'HTTP' })
+  type: MonitorType;
+
+  /** The target: a URL, `host:port` (TCP) or a hostname (DNS); empty for HEARTBEAT. */
   @Column({ type: 'text' })
   url: string;
+
+  /** Optional section on the dashboard and status page, e.g. "Payments". */
+  @Column({ type: 'varchar', length: L.groupMaxLength, nullable: true })
+  @ApiProperty({ type: 'string', nullable: true })
+  groupName: string | null;
+
+  /** KEYWORD: text the response body must contain. */
+  @Column({ type: 'varchar', length: L.keywordMaxLength, nullable: true })
+  @ApiProperty({ type: 'string', nullable: true })
+  keyword: string | null;
+
+  /** JSON: dotted path into the response, e.g. `status.indicator` or `items.0.state`. */
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  @ApiProperty({ type: 'string', nullable: true })
+  jsonPath: string | null;
+
+  /** JSON: the value expected at jsonPath, compared as text. */
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  @ApiProperty({ type: 'string', nullable: true })
+  jsonExpected: string | null;
+
+  /** DNS: the record type to resolve. */
+  @ApiProperty({ enum: DNS_RECORD_TYPES, nullable: true })
+  @Column({ type: 'varchar', length: 5, nullable: true })
+  dnsRecordType: DnsRecordType | null;
+
+  /** DNS: when set, one of the answers must equal this. */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  @ApiProperty({ type: 'string', nullable: true })
+  dnsExpected: string | null;
+
+  /** TLS: down when the certificate expires in fewer days than this. */
+  @Column({ type: 'int', nullable: true })
+  @ApiProperty({ type: 'integer', nullable: true })
+  tlsMinDays: number | null;
+
+  /** TLS: the certificate's expiry, from the latest check. */
+  @Column({ type: 'timestamptz', nullable: true })
+  certExpiresAt: Date | null;
+
+  /**
+   * HEARTBEAT: the secret in the ping URL (/api/heartbeat/<token>). Anyone holding it
+   * can report the job as alive, so it is never in public responses; admins read it
+   * from GET /api/monitors/:id/heartbeat.
+   */
+  @Column({ type: 'varchar', length: 64, nullable: true, unique: true })
+  @ApiHideProperty()
+  @Exclude({ toPlainOnly: true })
+  heartbeatToken: string | null;
+
+  /** HEARTBEAT: when the monitored job last called its ping URL. */
+  @Column({ type: 'timestamptz', nullable: true })
+  lastHeartbeatAt: Date | null;
 
   @ApiProperty({ enum: MONITOR_METHODS })
   @Column({ type: 'varchar', length: 4, default: 'GET' })

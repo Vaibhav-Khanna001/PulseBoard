@@ -35,9 +35,10 @@ describe('CreateMonitorDto', () => {
     expect(await errorsFor({ ...valid, intervalSeconds: 5 })).toContain(
       'intervalSeconds must not be less than 10',
     );
-    expect(await errorsFor({ ...valid, intervalSeconds: 7200 })).toContain(
-      'intervalSeconds must not be greater than 3600',
+    expect(await errorsFor({ ...valid, intervalSeconds: 90000 })).toContain(
+      'intervalSeconds must not be greater than 86400',
     );
+    expect(await errorsFor({ ...valid, intervalSeconds: 86400 })).toEqual([]); // daily heartbeats
   });
 
   it('only allows GET and HEAD', async () => {
