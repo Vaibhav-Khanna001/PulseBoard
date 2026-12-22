@@ -10,10 +10,23 @@ const config = (over: Partial<MonitorConfig>): MonitorConfig => ({
   jsonExpected: null,
   dnsRecordType: null,
   tlsMinDays: null,
+  timeoutMs: 5000,
+  degradedThresholdMs: null,
   ...over,
 });
 
 describe('monitorConfigErrors', () => {
+  it('requires the degraded threshold to be below the timeout', () => {
+    expect(monitorConfigErrors(config({ degradedThresholdMs: 1000 }))).toEqual([]);
+    expect(monitorConfigErrors(config({ degradedThresholdMs: 5000 }))).toEqual([
+      'degradedThresholdMs must be below timeoutMs',
+    ]);
+    // Before saving, an unset timeout means the 5 s default.
+    expect(
+      monitorConfigErrors(config({ timeoutMs: undefined, degradedThresholdMs: 6000 })),
+    ).toEqual(['degradedThresholdMs must be below timeoutMs']);
+  });
+
   it('accepts http(s) URLs for HTTP, including localhost (the demo monitors)', () => {
     expect(monitorConfigErrors(config({}))).toEqual([]);
     expect(monitorConfigErrors(config({ url: 'http://localhost:3000/api/health' }))).toEqual([]);

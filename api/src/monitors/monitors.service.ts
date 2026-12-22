@@ -107,6 +107,7 @@ export class MonitorsService {
         monitor.isActive = true;
         monitor.status = 'PENDING';
         monitor.consecutiveFailures = 0;
+        monitor.consecutiveSlow = 0;
         monitor.nextCheckAt = new Date();
       }
 

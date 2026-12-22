@@ -135,6 +135,14 @@ export class CreateMonitorDto {
   @ApiPropertyOptional({ type: 'integer' })
   failureThreshold?: number;
 
+  /** Successful checks slower than this (ms) count as slow; null turns DEGRADED off. */
+  @IsOptional()
+  @IsInt()
+  @Min(L.degradedThresholdMs.min)
+  @Max(L.degradedThresholdMs.max)
+  @ApiPropertyOptional({ type: 'integer', nullable: true })
+  degradedThresholdMs?: number | null;
+
   @IsOptional()
   @IsBoolean()
   isPublic?: boolean;

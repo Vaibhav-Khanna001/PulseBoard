@@ -5,12 +5,14 @@ export type IncidentAction = 'OPEN' | 'RESOLVE' | 'NONE';
 export interface TransitionInput {
   status: MonitorStatus;
   consecutiveFailures: number;
+  consecutiveSlow: number;
   failureThreshold: number;
 }
 
 export interface TransitionResult {
   status: MonitorStatus;
   consecutiveFailures: number;
+  consecutiveSlow: number;
   incident: IncidentAction;
 }
 
@@ -22,24 +24,38 @@ export interface TransitionResult {
  *   so a single network blip does not open an incident (flap resistance).
  * - An incident opens exactly once, when the monitor first goes DOWN,
  *   and resolves on the first successful check after that.
+ * - A successful but slow check (`isSlow`: over the degraded threshold) counts
+ *   towards DEGRADED, again only after `failureThreshold` in a row; one fast
+ *   success makes it UP. A failure leaves the slow count alone, so a blip
+ *   does not bounce a degraded monitor to UP and back. DEGRADED never opens
+ *   an incident: the service still answers.
  * - PAUSED monitors are never changed by a check result.
  */
-export function evaluateTransition(m: TransitionInput, isUp: boolean): TransitionResult {
-  if (m.status === 'PAUSED') {
-    return { status: 'PAUSED', consecutiveFailures: m.consecutiveFailures, incident: 'NONE' };
-  }
+export function evaluateTransition(
+  m: TransitionInput,
+  isUp: boolean,
+  isSlow = false,
+): TransitionResult {
+  const unchanged = {
+    consecutiveFailures: m.consecutiveFailures,
+    consecutiveSlow: m.consecutiveSlow,
+  };
+  if (m.status === 'PAUSED') return { status: 'PAUSED', ...unchanged, incident: 'NONE' };
 
   if (isUp) {
+    const slow = isSlow ? m.consecutiveSlow + 1 : 0;
     return {
-      status: 'UP',
+      status: slow >= m.failureThreshold ? 'DEGRADED' : 'UP',
       consecutiveFailures: 0,
+      consecutiveSlow: slow,
       incident: m.status === 'DOWN' ? 'RESOLVE' : 'NONE',
     };
   }
 
   const failures = m.consecutiveFailures + 1;
+  const counts = { consecutiveFailures: failures, consecutiveSlow: m.consecutiveSlow };
   if (m.status !== 'DOWN' && failures >= m.failureThreshold) {
-    return { status: 'DOWN', consecutiveFailures: failures, incident: 'OPEN' };
+    return { status: 'DOWN', ...counts, incident: 'OPEN' };
   }
-  return { status: m.status, consecutiveFailures: failures, incident: 'NONE' };
+  return { status: m.status, ...counts, incident: 'NONE' };
 }

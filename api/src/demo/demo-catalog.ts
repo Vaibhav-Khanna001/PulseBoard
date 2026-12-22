@@ -18,7 +18,13 @@ export function demoCatalog(self: string): DemoMonitor[] {
     // Simulated services
     { name: 'Auth API (demo)', groupName: acme, url: `${self}/auth`, intervalSeconds: 30 },
     { name: 'Payments API (demo)', groupName: acme, url: `${self}/flaky`, intervalSeconds: 10 },
-    { name: 'Search API (demo)', groupName: acme, url: `${self}/search`, intervalSeconds: 30 },
+    {
+      name: 'Search API (demo)',
+      groupName: acme,
+      url: `${self}/search`,
+      intervalSeconds: 30,
+      degradedThresholdMs: 1000,
+    },
     {
       name: 'Inventory service (demo)',
       groupName: acme,

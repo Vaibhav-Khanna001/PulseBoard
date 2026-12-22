@@ -1,7 +1,8 @@
 // Single source of truth for monitor enums. Plain const arrays (not TS enums)
 // so the same values drive the DB enum, DTO validation and type checking.
 
-export const MONITOR_STATUSES = ['PENDING', 'UP', 'DOWN', 'PAUSED'] as const;
+// DEGRADED: up, but slower than the monitor's degraded threshold for several checks in a row.
+export const MONITOR_STATUSES = ['PENDING', 'UP', 'DEGRADED', 'DOWN', 'PAUSED'] as const;
 export type MonitorStatus = (typeof MONITOR_STATUSES)[number];
 
 /**
@@ -29,4 +30,5 @@ export const MONITOR_LIMITS = {
   groupMaxLength: 50,
   keywordMaxLength: 200,
   tlsMinDays: { min: 1, max: 365, default: 14 },
+  degradedThresholdMs: { min: 50, max: 30000 },
 } as const;

@@ -4,6 +4,7 @@ import type { TransitionInput } from './transition.js';
 const monitor = (overrides: Partial<TransitionInput> = {}): TransitionInput => ({
   status: 'UP',
   consecutiveFailures: 0,
+  consecutiveSlow: 0,
   failureThreshold: 2,
   ...overrides,
 });
@@ -13,6 +14,7 @@ describe('evaluateTransition', () => {
     expect(evaluateTransition(monitor(), true)).toEqual({
       status: 'UP',
       consecutiveFailures: 0,
+      consecutiveSlow: 0,
       incident: 'NONE',
     });
   });
@@ -21,6 +23,7 @@ describe('evaluateTransition', () => {
     expect(evaluateTransition(monitor({ status: 'PENDING' }), true)).toEqual({
       status: 'UP',
       consecutiveFailures: 0,
+      consecutiveSlow: 0,
       incident: 'NONE',
     });
   });
@@ -29,6 +32,7 @@ describe('evaluateTransition', () => {
     expect(evaluateTransition(monitor({ failureThreshold: 3 }), false)).toEqual({
       status: 'UP',
       consecutiveFailures: 1,
+      consecutiveSlow: 0,
       incident: 'NONE',
     });
   });
@@ -37,6 +41,7 @@ describe('evaluateTransition', () => {
     expect(evaluateTransition(monitor({ consecutiveFailures: 1 }), false)).toEqual({
       status: 'DOWN',
       consecutiveFailures: 2,
+      consecutiveSlow: 0,
       incident: 'OPEN',
     });
   });
@@ -45,6 +50,7 @@ describe('evaluateTransition', () => {
     expect(evaluateTransition(monitor({ failureThreshold: 1 }), false)).toEqual({
       status: 'DOWN',
       consecutiveFailures: 1,
+      consecutiveSlow: 0,
       incident: 'OPEN',
     });
   });
@@ -52,19 +58,30 @@ describe('evaluateTransition', () => {
   it('opens an incident from PENDING too (a monitor that was never up)', () => {
     expect(
       evaluateTransition(monitor({ status: 'PENDING', consecutiveFailures: 1 }), false),
-    ).toEqual({ status: 'DOWN', consecutiveFailures: 2, incident: 'OPEN' });
+    ).toEqual({
+      status: 'DOWN',
+      consecutiveFailures: 2,
+      consecutiveSlow: 0,
+      incident: 'OPEN',
+    });
   });
 
   it('does not open a second incident while already DOWN', () => {
-    expect(
-      evaluateTransition(monitor({ status: 'DOWN', consecutiveFailures: 5 }), false),
-    ).toEqual({ status: 'DOWN', consecutiveFailures: 6, incident: 'NONE' });
+    expect(evaluateTransition(monitor({ status: 'DOWN', consecutiveFailures: 5 }), false)).toEqual({
+      status: 'DOWN',
+      consecutiveFailures: 6,
+      consecutiveSlow: 0,
+      incident: 'NONE',
+    });
   });
 
   it('recovers to UP and resolves the incident on success after DOWN', () => {
-    expect(
-      evaluateTransition(monitor({ status: 'DOWN', consecutiveFailures: 4 }), true),
-    ).toEqual({ status: 'UP', consecutiveFailures: 0, incident: 'RESOLVE' });
+    expect(evaluateTransition(monitor({ status: 'DOWN', consecutiveFailures: 4 }), true)).toEqual({
+      status: 'UP',
+      consecutiveFailures: 0,
+      consecutiveSlow: 0,
+      incident: 'RESOLVE',
+    });
   });
 
   it.each([true, false])('never changes a PAUSED monitor (check succeeded: %s)', (isUp) => {
@@ -72,6 +89,7 @@ describe('evaluateTransition', () => {
     expect(evaluateTransition(paused, isUp)).toEqual({
       status: 'PAUSED',
       consecutiveFailures: 3,
+      consecutiveSlow: 0,
       incident: 'NONE',
     });
   });
@@ -85,5 +103,62 @@ describe('evaluateTransition', () => {
       state = { ...state, status: next.status, consecutiveFailures: next.consecutiveFailures };
     }
     expect(actions).toEqual(['NONE', 'OPEN', 'NONE', 'NONE', 'RESOLVE', 'NONE']);
+  });
+
+  describe('DEGRADED (slow but up)', () => {
+    it('stays UP for slow checks under the threshold', () => {
+      expect(evaluateTransition(monitor(), true, true)).toEqual({
+        status: 'UP',
+        consecutiveFailures: 0,
+        consecutiveSlow: 1,
+        incident: 'NONE',
+      });
+    });
+
+    it('goes DEGRADED after failureThreshold slow checks in a row, without an incident', () => {
+      expect(evaluateTransition(monitor({ consecutiveSlow: 1 }), true, true)).toEqual({
+        status: 'DEGRADED',
+        consecutiveFailures: 0,
+        consecutiveSlow: 2,
+        incident: 'NONE',
+      });
+    });
+
+    it('returns to UP on one fast success', () => {
+      expect(
+        evaluateTransition(monitor({ status: 'DEGRADED', consecutiveSlow: 5 }), true, false),
+      ).toMatchObject({ status: 'UP', consecutiveSlow: 0 });
+    });
+
+    it('stays DEGRADED through a failure under the threshold, keeping the slow count', () => {
+      const failed = evaluateTransition(monitor({ status: 'DEGRADED', consecutiveSlow: 2 }), false);
+      expect(failed).toMatchObject({
+        status: 'DEGRADED',
+        consecutiveFailures: 1,
+        consecutiveSlow: 2,
+      });
+      expect(evaluateTransition({ ...monitor(), ...failed }, true, true)).toMatchObject({
+        status: 'DEGRADED',
+      });
+    });
+
+    it('goes DOWN from DEGRADED when failures reach the threshold', () => {
+      expect(
+        evaluateTransition(monitor({ status: 'DEGRADED', consecutiveFailures: 1 }), false),
+      ).toMatchObject({ status: 'DOWN', incident: 'OPEN' });
+    });
+
+    it('resolves the incident on a slow recovery', () => {
+      expect(
+        evaluateTransition(monitor({ status: 'DOWN', consecutiveFailures: 3 }), true, true),
+      ).toEqual({ status: 'UP', consecutiveFailures: 0, consecutiveSlow: 1, incident: 'RESOLVE' });
+    });
+
+    it('never changes a PAUSED monitor', () => {
+      expect(evaluateTransition(monitor({ status: 'PAUSED' }), true, true)).toMatchObject({
+        status: 'PAUSED',
+        consecutiveSlow: 0,
+      });
+    });
   });
 });

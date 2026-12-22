@@ -38,6 +38,10 @@ import type { DnsRecordType, MonitorMethod, MonitorStatus, MonitorType } from '.
   'chk_monitors_threshold',
   `"failure_threshold" BETWEEN ${L.failureThreshold.min} AND ${L.failureThreshold.max}`,
 )
+@Check(
+  'chk_monitors_degraded',
+  `"degraded_threshold_ms" BETWEEN ${L.degradedThresholdMs.min} AND ${L.degradedThresholdMs.max}`,
+)
 export class Monitor {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -148,6 +152,18 @@ export class Monitor {
   @Column({ type: 'int', default: 0 })
   @ApiProperty({ type: 'integer' })
   consecutiveFailures: number;
+
+  /**
+   * A successful check slower than this counts as slow; `failureThreshold` slow
+   * checks in a row make the monitor DEGRADED. null: never degraded.
+   */
+  @Column({ type: 'int', nullable: true })
+  @ApiProperty({ type: 'integer', nullable: true })
+  degradedThresholdMs: number | null;
+
+  @Column({ type: 'int', default: 0 })
+  @ApiProperty({ type: 'integer' })
+  consecutiveSlow: number;
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   nextCheckAt: Date;

@@ -9,6 +9,11 @@ describe('overallStatus', () => {
     expect(overallStatus([])).toBe('OPERATIONAL');
   });
 
+  it('is degraded performance when something is slow but nothing is down', () => {
+    expect(overallStatus(['UP', 'DEGRADED'])).toBe('DEGRADED_PERFORMANCE');
+    expect(overallStatus(['DEGRADED', 'DOWN'])).toBe('PARTIAL_OUTAGE');
+  });
+
   it('is a partial outage when some monitors are down', () => {
     expect(overallStatus(['UP', 'DOWN', 'UP'])).toBe('PARTIAL_OUTAGE');
   });

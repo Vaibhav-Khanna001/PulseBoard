@@ -28,10 +28,15 @@ export class DemoController {
     return { status: 'ok' };
   }
 
-  /** Usually quick, but about 1 request in 5 takes 1.2–2.5 s (a latency spike). */
+  /**
+   * Usually quick, with an occasional latency spike (1 request in 10 takes 1.2–2.5 s).
+   * For 5 minutes in every 20 it is slow throughout, like a nightly re-index, so its
+   * degraded threshold (1 s) turns it DEGRADED and back on a predictable schedule.
+   */
   @Get('search')
   async search(): Promise<{ status: 'ok' }> {
-    const spike = Math.random() < 0.2;
+    const reindexing = new Date().getUTCMinutes() % 20 >= 15;
+    const spike = reindexing || Math.random() < 0.1;
     await sleep(
       spike ? 1200 + Math.floor(Math.random() * 1300) : 80 + Math.floor(Math.random() * 120),
     );

@@ -17,5 +17,10 @@ export const RANGE_SQL: Record<
   '90d': { window: '90 days', bucket: '1 day', source: 'rollups' },
 };
 
-export const OVERALL_STATUSES = ['OPERATIONAL', 'PARTIAL_OUTAGE', 'MAJOR_OUTAGE'] as const;
+export const OVERALL_STATUSES = [
+  'OPERATIONAL',
+  'DEGRADED_PERFORMANCE',
+  'PARTIAL_OUTAGE',
+  'MAJOR_OUTAGE',
+] as const;
 export type OverallStatus = (typeof OVERALL_STATUSES)[number];

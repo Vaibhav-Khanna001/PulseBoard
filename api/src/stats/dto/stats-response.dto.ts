@@ -76,7 +76,10 @@ export class StatusPageMonitorDto {
 }
 
 export class StatusPageDto {
-  /** OPERATIONAL when nothing is down, MAJOR_OUTAGE when everything is, PARTIAL_OUTAGE otherwise. */
+  /**
+   * OPERATIONAL when nothing is down or slow, DEGRADED_PERFORMANCE when something is slow but
+   * nothing is down, MAJOR_OUTAGE when everything is down, PARTIAL_OUTAGE otherwise.
+   */
   @ApiProperty({ enum: OVERALL_STATUSES })
   overall: OverallStatus;
   updatedAt: Date;

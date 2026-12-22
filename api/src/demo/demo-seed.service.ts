@@ -14,6 +14,9 @@ const SEED_LOCK_KEY = 70_412_026;
  * missing (matched by name) is created, so an existing database picks up new demo
  * services too. Monitors added by hand are never touched.
  */
+/** Catalog settings that existing demo monitors get when they have none. */
+const BACKFILLED_SETTINGS = ['groupName', 'degradedThresholdMs'] as const;
+
 @Injectable()
 export class DemoSeedService implements OnApplicationBootstrap {
   private readonly logger = new Logger(DemoSeedService.name);
@@ -44,14 +47,14 @@ export class DemoSeedService implements OnApplicationBootstrap {
         );
       await em.save(missing);
 
-      // v1 demo monitors predate groups: give them their section.
+      // Demo monitors seeded by an older version lack settings added since (groups,
+      // degraded thresholds): fill those in, but never overwrite a value someone set.
       for (const m of catalog) {
-        if (existing.has(m.name) && m.groupName) {
-          await em.update(
-            Monitor,
-            { name: m.name, groupName: IsNull() },
-            { groupName: m.groupName },
-          );
+        if (!existing.has(m.name)) continue;
+        for (const field of BACKFILLED_SETTINGS) {
+          const value = m[field];
+          if (value === undefined || value === null) continue;
+          await em.update(Monitor, { name: m.name, [field]: IsNull() }, { [field]: value });
         }
       }
       return missing.length;

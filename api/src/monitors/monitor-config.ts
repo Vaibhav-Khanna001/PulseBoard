@@ -5,7 +5,15 @@ import { MONITOR_LIMITS } from './monitor.types.js';
 
 export type MonitorConfig = Pick<
   Monitor,
-  'type' | 'url' | 'keyword' | 'jsonPath' | 'jsonExpected' | 'dnsRecordType' | 'tlsMinDays'
+  | 'type'
+  | 'url'
+  | 'keyword'
+  | 'jsonPath'
+  | 'jsonExpected'
+  | 'dnsRecordType'
+  | 'tlsMinDays'
+  | 'timeoutMs'
+  | 'degradedThresholdMs'
 >;
 
 // require_tld: false lets http://localhost URLs through (the demo monitors use them).
@@ -52,6 +60,11 @@ export function monitorConfigErrors(m: MonitorConfig): string[] {
     if (m.jsonExpected === null || m.jsonExpected === undefined) {
       errors.push('jsonExpected is required for JSON monitors');
     }
+  }
+  // A check is cut off at the timeout, so a threshold at or above it could never trigger.
+  const timeoutMs = m.timeoutMs ?? MONITOR_LIMITS.timeoutMs.default; // unset until the DB default applies
+  if (m.degradedThresholdMs != null && m.degradedThresholdMs >= timeoutMs) {
+    errors.push('degradedThresholdMs must be below timeoutMs');
   }
   return errors;
 }

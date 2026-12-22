@@ -34,11 +34,13 @@ describe('DemoSeedService (PostgreSQL)', () => {
     await moduleRef.close();
   });
 
-  it('adds only what is missing, groups v1 monitors, and is idempotent', async () => {
+  it('adds only what is missing, fills in new settings, and is idempotent', async () => {
     const repo = dataSource.getRepository(Monitor);
     await repo.delete({ name: In(names) });
     // A v1 database: the old demo monitor exists, without a group.
     await repo.save(repo.create({ name: 'GitHub', url: 'https://github.com', groupName: null }));
+    // An older demo monitor without a degraded threshold, and one whose owner chose another.
+    await repo.save(repo.create({ name: 'Search API (demo)', url: 'http://localhost:3000/x' }));
 
     const seed = new DemoSeedService(dataSource, new ConfigService({ PORT: '3000' }));
     await seed.onApplicationBootstrap();
@@ -47,10 +49,17 @@ describe('DemoSeedService (PostgreSQL)', () => {
     expect(await repo.findOneByOrFail({ name: 'GitHub' })).toMatchObject({
       groupName: 'Developer tools',
     });
+    expect(await repo.findOneByOrFail({ name: 'Search API (demo)' })).toMatchObject({
+      degradedThresholdMs: 1000,
+    });
+    await repo.update({ name: 'Search API (demo)' }, { degradedThresholdMs: 2500 });
     const beat = await repo.findOneByOrFail({ type: 'HEARTBEAT', name: In(names) });
     expect(beat.heartbeatToken).toMatch(/^[A-Za-z0-9_-]{32}$/);
 
     await seed.onApplicationBootstrap();
     expect(await repo.countBy({ name: In(names) })).toBe(names.length);
+    expect(await repo.findOneByOrFail({ name: 'Search API (demo)' })).toMatchObject({
+      degradedThresholdMs: 2500, // a value someone set is never overwritten
+    });
   });
 });

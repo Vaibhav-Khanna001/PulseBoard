@@ -249,10 +249,13 @@ export class StatsService {
   }
 }
 
-/** All up (or nothing to show): operational. All down: major outage. Otherwise partial. */
+/**
+ * Nothing down: operational, or degraded performance if anything is slow.
+ * All down: major outage. Otherwise a partial outage.
+ */
 export function overallStatus(statuses: MonitorStatus[]): OverallStatus {
   const down = statuses.filter((s) => s === 'DOWN').length;
-  if (down === 0) return 'OPERATIONAL';
+  if (down === 0) return statuses.includes('DEGRADED') ? 'DEGRADED_PERFORMANCE' : 'OPERATIONAL';
   if (down === statuses.length) return 'MAJOR_OUTAGE';
   return 'PARTIAL_OUTAGE';
 }

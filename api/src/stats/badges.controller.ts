@@ -16,6 +16,7 @@ import { StatsService } from './stats.service.js';
 
 const STATUS_BADGE: Record<MonitorStatus, { text: string; color: string }> = {
   UP: { text: 'up', color: BADGE_COLORS.good },
+  DEGRADED: { text: 'degraded', color: BADGE_COLORS.warning },
   DOWN: { text: 'down', color: BADGE_COLORS.critical },
   PENDING: { text: 'pending', color: BADGE_COLORS.neutral },
   PAUSED: { text: 'paused', color: BADGE_COLORS.neutral },

@@ -27,13 +27,16 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
   let server: Server;
   let url: string;
   let nextStatus = 200; // what the fake endpoint answers next
+  let nextDelayMs = 0; // and how long it takes
   let alerts: AlertsService;
   let hookServer: Server;
   let hookUrl: string;
   let received: Record<string, unknown>[]; // alert bodies the fake webhook got
 
   beforeAll(async () => {
-    server = createServer((_req, res) => res.writeHead(nextStatus).end());
+    server = createServer((_req, res) => {
+      setTimeout(() => res.writeHead(nextStatus).end(), nextDelayMs);
+    });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
 
@@ -67,6 +70,8 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
 
   beforeEach(() => {
     received = [];
+    nextStatus = 200;
+    nextDelayMs = 0;
   });
 
   afterEach(async () => {
@@ -216,6 +221,31 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
     expect(check).toMatchObject({ isUp: false, statusCode: 500 });
     expect(await reload(m.id)).toMatchObject({ status: 'DOWN' });
     expect(await incidents(m.id)).toHaveLength(1);
+  });
+
+  it('marks a slow monitor DEGRADED without an incident, and UP again when fast', async () => {
+    const m = await createMonitor({ degradedThresholdMs: 50, webhookUrl: hookUrl });
+    nextDelayMs = 120;
+    await runner.runAndRecord(m.id);
+    expect(await dataSource.getRepository(Monitor).findOneBy({ id: m.id })).toMatchObject({
+      status: 'UP',
+      consecutiveSlow: 1,
+    });
+    await runner.runAndRecord(m.id);
+    expect(await dataSource.getRepository(Monitor).findOneBy({ id: m.id })).toMatchObject({
+      status: 'DEGRADED',
+      consecutiveSlow: 2,
+    });
+    expect(await dataSource.getRepository(Incident).countBy({ monitorId: m.id })).toBe(0);
+
+    nextDelayMs = 0;
+    await runner.runAndRecord(m.id);
+    expect(await dataSource.getRepository(Monitor).findOneBy({ id: m.id })).toMatchObject({
+      status: 'UP',
+      consecutiveSlow: 0,
+    });
+    await alerts.drain();
+    expect(received).toEqual([]); // DEGRADED is not an incident: no alert
   });
 
   it('returns null for a monitor that no longer exists', async () => {
