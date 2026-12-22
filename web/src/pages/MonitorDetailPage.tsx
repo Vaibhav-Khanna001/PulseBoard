@@ -193,7 +193,7 @@ function StatsSection({ id, range, now }: { id: string; range: StatsRange; now: 
         <StatTile label="P95 response" value={formatMs(s.p95Ms)} hint="95% were faster" />
         <StatTile label="Checks" value={s.totalChecks.toLocaleString()} hint={`last ${s.range}`} />
       </div>
-      <Card title="Response time" subtitle="Average of successful checks; gaps mean every check in that period failed.">
+      <Card title="Response time" subtitle="Average of successful checks. A gap means no check succeeded in that period, or none ran.">
         {s.series.length === 0 ? (
           <EmptyState title="No checks in this range yet" />
         ) : (
