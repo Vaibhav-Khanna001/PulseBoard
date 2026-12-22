@@ -1,9 +1,8 @@
-import { Area, AreaChart, CartesianGrid, ReferenceLine, Tooltip, XAxis, YAxis, type TooltipContentProps } from 'recharts'
+import { CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis, type TooltipContentProps } from 'recharts'
 import type { SeriesPoint, StatsRange } from '../api/types.ts'
 import { formatMs, formatPct } from '../lib/format.ts'
 
 // Chart ink comes from the design tokens in index.css.
-const SERIES = '#257de0'
 const GRID = '#e7e7e7'
 const AXIS_TEXT = '#666666'
 const CROSSHAIR = '#c2c2c2'
@@ -20,9 +19,22 @@ const BUCKET_LABEL: Record<StatsRange, string> = {
 }
 const BUCKET_MS: Record<StatsRange, number> = { '1h': 60_000, '24h': HOUR / 4, '7d': 2 * HOUR, '30d': 6 * HOUR, '90d': DAY }
 
+/**
+ * Percentiles are ordered, so they share one hue, light to dark (an ordinal
+ * ramp, validated: the light end still clears 2:1 on the white surface).
+ */
+const PERCENTILES = [
+  // dy: p99 >= p95 >= p50, so fixed offsets keep the end labels at least 12 px apart.
+  { key: 'p50Ms', label: 'p50', name: 'Median (p50)', color: '#84b9f3', dy: 16 },
+  { key: 'p95Ms', label: 'p95', name: '95th percentile', color: '#257de0', dy: 4 },
+  { key: 'p99Ms', label: 'p99', name: '99th percentile', color: '#0f4a96', dy: -8 },
+] as const
+
 interface Point {
   t: number
-  avgMs: number | null
+  p50Ms: number | null
+  p95Ms: number | null
+  p99Ms: number | null
   uptimePct: number | null
   checks: number
 }
@@ -36,7 +48,11 @@ function withGaps(points: Point[], stepMs: number): Point[] {
   const out: Point[] = []
   for (const p of points) {
     const prev = out.at(-1)
-    if (prev) for (let t = prev.t + stepMs; t < p.t; t += stepMs) out.push({ t, avgMs: null, uptimePct: null, checks: 0 })
+    if (prev) {
+      for (let t = prev.t + stepMs; t < p.t; t += stepMs) {
+        out.push({ t, p50Ms: null, p95Ms: null, p99Ms: null, uptimePct: null, checks: 0 })
+      }
+    }
     out.push(p)
   }
   return out
@@ -55,34 +71,33 @@ const TICK_FORMAT: Record<StatsRange, Intl.DateTimeFormat> = {
 const tooltipTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 /**
- * Average response time per bucket, for successful checks only. Buckets where
- * every check failed, and buckets with no checks at all, show as gaps rather
- * than zeros. The x-axis spans the whole selected window, so missing history
- * is visible too.
+ * p50, p95 and p99 response time per bucket, for successful checks only.
+ * Buckets where every check failed, and buckets with no checks at all, show as
+ * gaps rather than zeros. The x-axis spans the whole selected window, so
+ * missing history is visible too.
  */
-export function LatencyChart({
-  series,
-  range,
-  p95Ms,
-  now,
-}: {
-  series: SeriesPoint[]
-  range: StatsRange
-  p95Ms: number | null
-  now: number
-}) {
-  const data: Point[] = series.map((p) => ({ t: Date.parse(p.bucket), avgMs: p.avgMs, uptimePct: p.uptimePct, checks: p.checks }))
+export function LatencyChart({ series, range, now }: { series: SeriesPoint[]; range: StatsRange; now: number }) {
+  const data: Point[] = series.map((p) => ({ ...p, t: Date.parse(p.bucket) }))
   const format = TICK_FORMAT[range]
+  const last = data.length - 1
 
   return (
     <figure>
       <figcaption className="sr-only">
-        Average response time per {BUCKET_LABEL[range]} over the last {range}
+        Median, 95th and 99th percentile response time per {BUCKET_LABEL[range]} over the last {range}
       </figcaption>
-      <AreaChart
+      <ul className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted" aria-hidden="true">
+        {PERCENTILES.map((p) => (
+          <li key={p.key} className="flex items-center gap-1.5">
+            <span className="inline-block h-0.5 w-4 rounded" style={{ background: p.color }} />
+            {p.name}
+          </li>
+        ))}
+      </ul>
+      <LineChart
         responsive
         data={withGaps(data, BUCKET_MS[range])}
-        margin={{ top: 16, right: 8, bottom: 0, left: 0 }}
+        margin={{ top: 16, right: 36, bottom: 0, left: 0 }}
         style={{ width: '100%', height: 240 }}
       >
         <CartesianGrid vertical={false} stroke={GRID} />
@@ -109,28 +124,28 @@ export function LatencyChart({
           cursor={{ stroke: CROSSHAIR, strokeWidth: 1 }}
           content={(props: TooltipContentProps) => <ChartTooltip {...props} range={range} />}
         />
-        {p95Ms !== null && (
-          <ReferenceLine
-            y={p95Ms}
-            stroke={AXIS_TEXT}
-            strokeWidth={1.5}
-            strokeDasharray="6 4"
-            label={{ value: `p95 ${formatMs(p95Ms)}`, position: 'insideTopRight', fill: AXIS_TEXT, fontSize: 12 }}
+        {PERCENTILES.map((p) => (
+          <Line
+            key={p.key}
+            type="monotone"
+            dataKey={p.key}
+            name={p.name}
+            stroke={p.color}
+            strokeWidth={2}
+            dot={false}
+            activeDot={{ r: 4, stroke: '#ffffff', strokeWidth: 2, fill: p.color }}
+            isAnimationActive={false}
+            // Direct label at the end of each line, on the latest bucket only.
+            label={({ index, x, y }: { index?: number; x?: number | string; y?: number | string }) =>
+              index === last && data[last]?.[p.key] != null ? (
+                <text x={Number(x) + 6} y={Number(y)} dy={p.dy} fontSize={11} fill={AXIS_TEXT}>
+                  {p.label}
+                </text>
+              ) : null
+            }
           />
-        )}
-        <Area
-          type="monotone"
-          dataKey="avgMs"
-          name="Average response time"
-          stroke={SERIES}
-          strokeWidth={2}
-          fill={SERIES}
-          fillOpacity={0.1}
-          dot={false}
-          activeDot={{ r: 4, stroke: '#ffffff', strokeWidth: 2, fill: SERIES }}
-          isAnimationActive={false}
-        />
-      </AreaChart>
+        ))}
+      </LineChart>
 
       <details className="mt-3 text-sm">
         <summary className="cursor-pointer text-ink-muted hover:text-ink">View as table</summary>
@@ -139,7 +154,9 @@ export function LatencyChart({
             <thead className="sticky top-0 bg-page text-xs text-ink-muted">
               <tr>
                 <th className="px-3 py-2 font-medium">Bucket start</th>
-                <th className="px-3 py-2 font-medium">Average</th>
+                <th className="px-3 py-2 font-medium">p50</th>
+                <th className="px-3 py-2 font-medium">p95</th>
+                <th className="px-3 py-2 font-medium">p99</th>
                 <th className="px-3 py-2 font-medium">Uptime</th>
                 <th className="px-3 py-2 font-medium">Checks</th>
               </tr>
@@ -148,7 +165,9 @@ export function LatencyChart({
               {[...data].reverse().map((p) => (
                 <tr key={p.t} className="border-t border-black/5">
                   <td className="px-3 py-1.5">{tooltipTime.format(p.t)}</td>
-                  <td className="px-3 py-1.5">{formatMs(p.avgMs)}</td>
+                  <td className="px-3 py-1.5">{formatMs(p.p50Ms)}</td>
+                  <td className="px-3 py-1.5">{formatMs(p.p95Ms)}</td>
+                  <td className="px-3 py-1.5">{formatMs(p.p99Ms)}</td>
                   <td className="px-3 py-1.5">{formatPct(p.uptimePct)}</td>
                   <td className="px-3 py-1.5">{p.checks}</td>
                 </tr>
@@ -166,13 +185,21 @@ function ChartTooltip({ active, payload, range }: TooltipContentProps & { range:
   if (!active || !point) return null
   return (
     <div className="rounded-lg border border-black/10 bg-surface px-3 py-2 text-sm shadow-lg">
-      <p className="text-base font-semibold tabular-nums text-ink">
-        {point.avgMs !== null ? formatMs(point.avgMs) : point.checks === 0 ? 'No checks' : 'No successful checks'}
-      </p>
-      <p className="flex items-center gap-1.5 text-xs text-ink-muted">
-        <span className="inline-block h-0.5 w-3 rounded" style={{ background: SERIES }} aria-hidden="true" />
-        Average response time
-      </p>
+      {point.p50Ms === null ? (
+        <p className="text-base font-semibold text-ink">{point.checks === 0 ? 'No checks' : 'No successful checks'}</p>
+      ) : (
+        <dl className="grid grid-cols-[auto_auto] items-center gap-x-3 gap-y-0.5">
+          {[...PERCENTILES].reverse().map((p) => (
+            <div key={p.key} className="contents">
+              <dt className="flex items-center gap-1.5 text-xs text-ink-muted">
+                <span className="inline-block h-0.5 w-3 rounded" style={{ background: p.color }} aria-hidden="true" />
+                {p.label}
+              </dt>
+              <dd className="text-right font-semibold tabular-nums text-ink">{formatMs(point[p.key])}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <p className="mt-1.5 text-xs tabular-nums text-ink-muted">
         {tooltipTime.format(point.t)} · {BUCKET_LABEL[range]} bucket
         {point.checks > 0 && (

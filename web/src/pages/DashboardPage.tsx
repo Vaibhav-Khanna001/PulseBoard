@@ -94,6 +94,7 @@ function PageHeader({ count, unavailable, action }: { count: number | undefined;
 
 const SUMMARY: { status: MonitorStatus; label: string }[] = [
   { status: 'UP', label: 'Up' },
+  { status: 'DEGRADED', label: 'Degraded' },
   { status: 'DOWN', label: 'Down' },
   { status: 'PAUSED', label: 'Paused' },
 ]
@@ -102,7 +103,7 @@ function Summary({ monitors }: { monitors: MonitorListItem[] }) {
   const count = (status: MonitorStatus) => monitors.filter((m) => m.status === status).length
   const pending = count('PENDING')
   return (
-    <section aria-label="Summary" className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+    <section aria-label="Summary" className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
       {SUMMARY.map(({ status, label }) => (
         <StatTile key={status} label={label} value={count(status)} icon={<StatusDot status={status} />} />
       ))}
@@ -114,8 +115,8 @@ function Summary({ monitors }: { monitors: MonitorListItem[] }) {
 function LoadingDashboard() {
   return (
     <div className="space-y-6" aria-busy="true" aria-label="Loading monitors">
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        {[0, 1, 2, 3].map((i) => (
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+        {[0, 1, 2, 3, 4].map((i) => (
           <Skeleton key={i} className="h-[86px]" />
         ))}
       </div>

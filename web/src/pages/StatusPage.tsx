@@ -11,7 +11,8 @@ import { useNow } from '../lib/useNow.ts'
 
 const BANNER: Record<OverallStatus, { title: string; className: string; icon: 'check' | 'alert' }> = {
   OPERATIONAL: { title: 'All systems operational', className: 'bg-up text-white', icon: 'check' },
-  PARTIAL_OUTAGE: { title: 'Partial outage', className: 'bg-paused text-[#0b0b0b]', icon: 'alert' },
+  DEGRADED_PERFORMANCE: { title: 'Degraded performance', className: 'bg-warning text-[#0b0b0b]', icon: 'alert' },
+  PARTIAL_OUTAGE: { title: 'Partial outage', className: 'bg-serious text-[#0b0b0b]', icon: 'alert' },
   MAJOR_OUTAGE: { title: 'Major outage', className: 'bg-down text-white', icon: 'alert' },
 }
 
@@ -74,6 +75,7 @@ export function StatusPage() {
 function Banner({ data }: { data: StatusPageData }) {
   const banner = BANNER[data.overall]
   const down = data.monitors.filter((m) => m.status === 'DOWN').length
+  const slow = data.monitors.filter((m) => m.status === 'DEGRADED').length
   return (
     <section
       data-overall={data.overall}
@@ -85,6 +87,11 @@ function Banner({ data }: { data: StatusPageData }) {
         {down > 0 && (
           <p className="text-sm opacity-90">
             {down} of {data.monitors.length} services {down === 1 ? 'is' : 'are'} not responding
+          </p>
+        )}
+        {down === 0 && slow > 0 && (
+          <p className="text-sm opacity-90">
+            {slow} of {data.monitors.length} services {slow === 1 ? 'is' : 'are'} responding slowly
           </p>
         )}
       </div>
@@ -142,7 +149,7 @@ function Services({ data }: { data: StatusPageData }) {
         <span>90 days ago</span>
         <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <Swatch className="bg-up" label="99.9% or more" />
-          <Swatch className="bg-paused" label="99% or more" />
+          <Swatch className="bg-warning" label="99% or more" />
           <Swatch className="bg-down" label="Below 99%" />
           <Swatch className="bg-no-data" label="No data" />
         </span>

@@ -7,7 +7,7 @@ const dayLabel = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'nume
 function dayClass(pct: number | null): string {
   if (pct === null) return 'bg-no-data'
   if (pct >= 99.9) return 'bg-up'
-  if (pct >= 99) return 'bg-paused'
+  if (pct >= 99) return 'bg-warning'
   return 'bg-down'
 }
 

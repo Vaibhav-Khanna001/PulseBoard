@@ -43,6 +43,8 @@ interface FormValues {
   timeoutMs: string
   failureThreshold: string
   expectedStatus: string
+  degradedThresholdMs: string
+  sloTarget: string
   isPublic: boolean
   /** A new webhook URL; blank keeps the saved one when editing. */
   webhookUrl: string
@@ -65,6 +67,8 @@ const DEFAULTS: FormValues = {
   timeoutMs: '5000',
   failureThreshold: '2',
   expectedStatus: '',
+  degradedThresholdMs: '',
+  sloTarget: '',
   isPublic: true,
   webhookUrl: '',
   removeWebhook: false,
@@ -87,6 +91,8 @@ function fromMonitor(m: Monitor): FormValues {
     timeoutMs: String(m.timeoutMs),
     failureThreshold: String(m.failureThreshold),
     expectedStatus: m.expectedStatus === null ? '' : String(m.expectedStatus),
+    degradedThresholdMs: m.degradedThresholdMs === null ? '' : String(m.degradedThresholdMs),
+    sloTarget: m.sloTarget === null ? '' : String(m.sloTarget),
     isPublic: m.isPublic,
     // The API never returns the saved URL (it contains a secret), so the field starts blank.
     webhookUrl: '',
@@ -111,6 +117,10 @@ function toInput(v: FormValues): MonitorInput {
     timeoutMs: Number(v.timeoutMs),
     failureThreshold: Number(v.failureThreshold),
     expectedStatus: v.expectedStatus.trim() === '' ? null : Number(v.expectedStatus),
+    // Blank turns the setting off (null), on create and on edit alike.
+    degradedThresholdMs:
+      v.type === 'HEARTBEAT' || v.degradedThresholdMs.trim() === '' ? null : Number(v.degradedThresholdMs),
+    sloTarget: v.sloTarget.trim() === '' ? null : Number(v.sloTarget),
     isPublic: v.isPublic,
     // A new URL replaces the saved one; "turn off" sends null; otherwise leave it as it is.
     ...(webhookUrl ? { webhookUrl } : v.removeWebhook ? { webhookUrl: null } : {}),
@@ -378,6 +388,28 @@ export function MonitorForm({
           {values.type === 'TLS' && (
             <NumberField label="Warn when fewer days left" name="tlsMinDays" min={1} max={365} value={values.tlsMinDays} onChange={(v) => set('tlsMinDays', v)} />
           )}
+          {values.type !== 'HEARTBEAT' && (
+            <NumberField
+              label="Degraded above (ms)"
+              name="degradedThresholdMs"
+              min={50}
+              max={30000}
+              step={50}
+              placeholder="Off"
+              value={values.degradedThresholdMs}
+              onChange={(v) => set('degradedThresholdMs', v)}
+            />
+          )}
+          <NumberField
+            label="SLO target (%)"
+            name="sloTarget"
+            min={90}
+            max={99.999}
+            step="any"
+            placeholder="None, e.g. 99.9"
+            value={values.sloTarget}
+            onChange={(v) => set('sloTarget', v)}
+          />
         </div>
 
         <label className="flex items-center gap-2 text-sm">
@@ -498,7 +530,7 @@ function NumberField({
   onChange: (value: string) => void
   min: number
   max: number
-  step?: number
+  step?: number | 'any'
   placeholder?: string
 }) {
   return (
@@ -508,7 +540,7 @@ function NumberField({
           id={id}
           name={name}
           type="number"
-          inputMode="numeric"
+          inputMode={step === 'any' ? 'decimal' : 'numeric'}
           min={min}
           max={max}
           step={step}

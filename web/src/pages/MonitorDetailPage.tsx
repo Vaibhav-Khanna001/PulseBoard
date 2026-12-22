@@ -10,10 +10,11 @@ import {
   useIncidents,
   useMonitor,
   useSendTestAlert,
+  useSlo,
   useStats,
   useUpdateMonitor,
 } from '../api/hooks.ts'
-import { ROLLUP_RANGES, STATS_RANGES, type Monitor, type StatsRange } from '../api/types.ts'
+import { ROLLUP_RANGES, STATS_RANGES, type Monitor, type SloAlertLevel, type StatsRange } from '../api/types.ts'
 import { LatencyChart } from '../components/LatencyChart.tsx'
 import { MonitorForm } from '../components/MonitorForm.tsx'
 import { EmptyState, ErrorPanel, Skeleton } from '../components/QueryState.tsx'
@@ -69,7 +70,7 @@ function MonitorDetail({ monitor, stale }: { monitor: Monitor; stale: boolean })
       {stale && <ErrorPanel title="Showing the last data received" error={new Error("Can't reach the PulseBoard API right now.")} />}
 
       {monitor.status === 'PAUSED' && (
-        <p className="rounded-xl border border-paused/50 bg-paused/10 px-4 py-3 text-sm">
+        <p className="rounded-xl border border-warning/50 bg-warning/10 px-4 py-3 text-sm">
           <strong className="font-medium">Monitoring is paused.</strong> No checks run and no incidents open until you
           resume it.
         </p>
@@ -81,6 +82,7 @@ function MonitorDetail({ monitor, stale }: { monitor: Monitor; stale: boolean })
       </div>
 
       <StatsSection id={monitor.id} range={range} now={now} />
+      {monitor.sloTarget !== null && <SloSection id={monitor.id} />}
 
       <IncidentsSection id={monitor.id} now={now} />
       <ChecksSection id={monitor.id} />
@@ -100,6 +102,7 @@ function monitorDetails(m: Monitor, now: number): string[] {
       : `every ${formatInterval(m.intervalSeconds)}, timeout ${formatMs(m.timeoutMs)}`,
     `down after ${failures}`,
   ]
+  if (m.degradedThresholdMs !== null) details.push(`degraded above ${formatMs(m.degradedThresholdMs)}`)
   if (HTTP_STATUS_TYPES.includes(m.type)) details.push(`expects ${m.expectedStatus ?? 'any status below 400'}`)
   if (m.type === 'KEYWORD' && m.keyword) details.push(`body contains "${m.keyword}"`)
   if (m.type === 'JSON' && m.jsonPath) details.push(`${m.jsonPath} must be "${m.jsonExpected ?? ''}"`)
@@ -280,8 +283,8 @@ function StatsSection({ id, range, now }: { id: string; range: StatsRange; now: 
   if (stats.isPending) {
     return (
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          {[0, 1, 2, 3].map((i) => (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
             <Skeleton key={i} className="h-[94px]" />
           ))}
         </div>
@@ -294,25 +297,112 @@ function StatsSection({ id, range, now }: { id: string; range: StatsRange; now: 
   const s = stats.data
   return (
     <div className={`space-y-4 transition-opacity ${stats.isPlaceholderData ? 'opacity-60' : ''}`} aria-busy={stats.isPlaceholderData}>
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <StatTile label="Uptime" value={formatPct(s.uptimePct)} hint={`last ${s.range}`} />
         <StatTile label="Avg response" value={formatMs(s.avgMs)} hint="successful checks" />
-        <StatTile
-          label="P95 response"
-          value={formatMs(s.p95Ms)}
-          hint={ROLLUP_RANGES.includes(s.range) ? 'estimated from hourly histograms' : '95% were faster'}
-        />
+        <StatTile label="P50 response" value={formatMs(s.p50Ms)} hint={percentileHint(s.range, 'half')} />
+        <StatTile label="P95 response" value={formatMs(s.p95Ms)} hint={percentileHint(s.range, '95%')} />
+        <StatTile label="P99 response" value={formatMs(s.p99Ms)} hint={percentileHint(s.range, '99%')} />
         <StatTile label="Checks" value={s.totalChecks.toLocaleString()} hint={`last ${s.range}`} />
       </div>
-      <Card title="Response time" subtitle="Average of successful checks. A gap means no check succeeded in that period, or none ran.">
+      <Card
+        title="Response time"
+        subtitle="Percentiles of successful checks. A gap means no check succeeded in that period, or none ran."
+      >
         {s.series.length === 0 ? (
           <EmptyState title="No checks in this range yet" />
         ) : (
-          <LatencyChart series={s.series} range={s.range} p95Ms={s.p95Ms} now={now} />
+          <LatencyChart series={s.series} range={s.range} now={now} />
         )}
       </Card>
     </div>
   )
+}
+
+const ALERT_LEVEL: Record<SloAlertLevel, { label: string; dot: string; hint: string }> = {
+  NONE: { label: 'No alert', dot: 'bg-up', hint: 'burning at a sustainable rate' },
+  TICKET: { label: 'Ticket', dot: 'bg-warning', hint: '6x burn over 6 h and 30 m' },
+  PAGE: { label: 'Page', dot: 'bg-down', hint: '14.4x burn over 1 h and 5 m' },
+}
+
+/** The error budget: how many failures the SLO allows over 30 days, and how fast they are being spent. */
+function SloSection({ id }: { id: string }) {
+  const slo = useSlo(id)
+  if (slo.isPending) return <Skeleton className="h-[260px]" />
+  if (!slo.data) return <ErrorPanel title="Could not load the error budget" error={slo.error} />
+
+  const d = slo.data
+  const left = d.budgetRemainingPct
+  const level = ALERT_LEVEL[d.alertLevel]
+  const meter = left > 25 ? 'bg-up' : left > 0 ? 'bg-warning' : 'bg-down'
+  return (
+    <Card
+      title="Error budget"
+      subtitle={`SLO: ${d.target}% of checks succeed over ${d.windowDays} days. The budget is the failures that target allows.`}
+    >
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div>
+          <p className="text-sm text-ink-muted">Budget left</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight" data-testid="budget-left">
+            {Math.max(0, left).toLocaleString(undefined, { maximumFractionDigits: 1 })}%
+          </p>
+          <div
+            role="meter"
+            aria-label="Error budget left"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.max(0, Math.min(100, left))}
+            className="mt-2 h-2 overflow-hidden rounded-full bg-no-data"
+          >
+            <div className={`h-full rounded-full ${meter}`} style={{ width: `${Math.max(0, Math.min(100, left))}%` }} />
+          </div>
+          <p className="mt-1 text-xs text-ink-muted">
+            {left > 0
+              ? 'of this window'
+              : `SLO missed: ${(d.failedChecks / d.allowedFailures).toLocaleString(undefined, { maximumFractionDigits: 1 })}x the allowed failures`}
+          </p>
+        </div>
+        <div>
+          <p className="text-sm text-ink-muted">Failed checks</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">
+            {d.failedChecks.toLocaleString()}{' '}
+            <span className="text-base font-normal text-ink-muted">of {d.allowedFailures.toLocaleString()} allowed</span>
+          </p>
+          <p className="mt-0.5 text-xs text-ink-muted">
+            {formatPct(d.uptimePct)} of {d.totalChecks.toLocaleString()} checks succeeded
+          </p>
+        </div>
+        <div>
+          <p className="text-sm text-ink-muted">Burn-rate alert</p>
+          <p className="mt-1 flex items-center gap-2 text-2xl font-semibold tracking-tight" data-alert-level={d.alertLevel}>
+            <span className={`inline-flex size-2.5 rounded-full ${level.dot}`} aria-hidden="true" />
+            {level.label}
+          </p>
+          <p className="mt-0.5 text-xs text-ink-muted">{level.hint}</p>
+        </div>
+      </div>
+      <div className="mt-5">
+        <Table head={['Window', 'Checks', 'Failed', 'Burn rate']}>
+          {d.windows.map((w) => (
+            <tr key={w.window} className="border-t border-black/5">
+              <td className="px-3 py-1.5">Last {w.window}</td>
+              <td className="px-3 py-1.5">{w.totalChecks.toLocaleString()}</td>
+              <td className="px-3 py-1.5">{w.failedChecks.toLocaleString()}</td>
+              <td className="px-3 py-1.5">{w.burnRate === null ? '—' : `${w.burnRate}x`}</td>
+            </tr>
+          ))}
+        </Table>
+        <p className="mt-2 text-xs text-ink-muted">
+          A burn rate of 1x spends the budget in exactly {d.windowDays} days. The budget counts hourly roll-ups, so it
+          trails the latest checks by up to 10 minutes.
+        </p>
+      </div>
+    </Card>
+  )
+}
+
+function percentileHint(range: StatsRange, share: string) {
+  return ROLLUP_RANGES.includes(range) ? 'estimated from hourly histograms' : `${share} were faster`
 }
 
 function IncidentsSection({ id, now }: { id: string; now: number }) {

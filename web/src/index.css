@@ -16,7 +16,8 @@
   --color-up: #0aac23;
   --color-up-text: #006c10;
   --color-down: #dc3c3d;
-  --color-paused: #fbb315;
+  --color-warning: #fbb315;
+  --color-serious: #f18a59;
   --color-pending: #a3a3a3;
   --color-no-data: #e7e7e7;
 

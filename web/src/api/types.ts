@@ -1,6 +1,6 @@
 // Mirrors the API contract (see /api/docs). Dates arrive as ISO strings.
 
-export const MONITOR_STATUSES = ['PENDING', 'UP', 'DOWN', 'PAUSED'] as const
+export const MONITOR_STATUSES = ['PENDING', 'UP', 'DEGRADED', 'DOWN', 'PAUSED'] as const
 export type MonitorStatus = (typeof MONITOR_STATUSES)[number]
 
 export const MONITOR_TYPES = ['HTTP', 'KEYWORD', 'JSON', 'TCP', 'DNS', 'TLS', 'HEARTBEAT'] as const
@@ -17,7 +17,25 @@ export const STATS_RANGES = ['1h', '24h', '7d', '30d', '90d'] as const
 export const ROLLUP_RANGES: readonly StatsRange[] = ['30d', '90d']
 export type StatsRange = (typeof STATS_RANGES)[number]
 
-export type OverallStatus = 'OPERATIONAL' | 'PARTIAL_OUTAGE' | 'MAJOR_OUTAGE'
+export type OverallStatus = 'OPERATIONAL' | 'DEGRADED_PERFORMANCE' | 'PARTIAL_OUTAGE' | 'MAJOR_OUTAGE'
+
+export type SloAlertLevel = 'NONE' | 'TICKET' | 'PAGE'
+export const BURN_WINDOWS = ['5m', '30m', '1h', '6h'] as const
+export type BurnWindow = (typeof BURN_WINDOWS)[number]
+
+/** GET /monitors/:id/slo */
+export interface Slo {
+  target: number
+  windowDays: number
+  totalChecks: number
+  failedChecks: number
+  uptimePct: number | null
+  allowedFailures: number
+  /** Negative once the SLO is missed. */
+  budgetRemainingPct: number
+  windows: { window: BurnWindow; totalChecks: number; failedChecks: number; burnRate: number | null }[]
+  alertLevel: SloAlertLevel
+}
 
 /** Which kind of webhook receives a monitor's alerts. */
 export type AlertChannel = 'slack' | 'discord' | 'webhook'
@@ -42,6 +60,12 @@ export interface Monitor {
   timeoutMs: number
   expectedStatus: number | null
   failureThreshold: number
+  /** Successful checks slower than this make the monitor DEGRADED; null: never. */
+  degradedThresholdMs: number | null
+  /** Availability objective in percent over 30 days; null: no SLO. */
+  sloTarget: number | null
+  /** The burn-rate level last alerted on. */
+  sloAlertLevel: SloAlertLevel
   isActive: boolean
   isPublic: boolean
   /** The webhook URL itself is write-only (it contains a secret); this says where alerts go. */
@@ -75,6 +99,9 @@ export interface SeriesPoint {
   bucket: string
   /** Average latency of the successful checks in the bucket; null if none succeeded. */
   avgMs: number | null
+  p50Ms: number | null
+  p95Ms: number | null
+  p99Ms: number | null
   uptimePct: number
   checks: number
 }
@@ -84,7 +111,9 @@ export interface MonitorStats {
   totalChecks: number
   uptimePct: number | null
   avgMs: number | null
+  p50Ms: number | null
   p95Ms: number | null
+  p99Ms: number | null
   series: SeriesPoint[]
 }
 
@@ -135,6 +164,8 @@ export interface MonitorInput {
   timeoutMs: number
   failureThreshold: number
   expectedStatus: number | null
+  degradedThresholdMs: number | null
+  sloTarget: number | null
   isPublic: boolean
   /** Omit to keep the saved webhook; null removes it. */
   webhookUrl?: string | null

@@ -14,6 +14,7 @@ import type {
   MonitorListItem,
   MonitorStats,
   MonitorUpdate,
+  Slo,
   StatsRange,
   StatusPage,
 } from './types.ts'
@@ -29,6 +30,7 @@ export const queryKeys = {
   stats: (id: string, range: StatsRange) => ['monitors', id, 'stats', range] as const,
   checks: (id: string) => ['monitors', id, 'checks'] as const,
   incidents: (id: string) => ['monitors', id, 'incidents'] as const,
+  slo: (id: string) => ['monitors', id, 'slo'] as const,
   status: ['status'] as const,
   auth: ['auth'] as const,
 }
@@ -56,6 +58,15 @@ export function useStats(id: string, range: StatsRange) {
     refetchInterval: REFRESH_MS,
     // Keep the previous range on screen while the next one loads.
     placeholderData: keepPreviousData,
+  })
+}
+
+/** Only for monitors with an SLO: the API answers 404 without one. */
+export function useSlo(id: string) {
+  return useQuery({
+    queryKey: queryKeys.slo(id),
+    queryFn: () => api<Slo>(`/monitors/${id}/slo`),
+    refetchInterval: REFRESH_MS,
   })
 }
 

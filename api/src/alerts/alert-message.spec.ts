@@ -138,6 +138,12 @@ describe('SLO burn-rate alerts', () => {
     ]);
   });
 
+  it('says the budget is used up instead of a negative share', () => {
+    expect(summary({ ...page, slo: { ...page.slo!, budgetRemainingPct: -2964.52 } })).toMatch(
+      /, budget used up\)$/,
+    );
+  });
+
   it('sends the SLO facts instead of an incident to other endpoints', () => {
     const body = buildPayload('webhook', page);
     expect(body).toMatchObject({ event: 'slo.page', slo: page.slo });

@@ -92,7 +92,9 @@ export function durationSeconds(e: AlertEvent): number | null {
 function burnText(slo: SloAlertFacts | undefined): string {
   if (!slo) return '';
   const rate = slo.burnRate === null ? '' : `${slo.burnRate}x over the last ${slo.window}, `;
-  return ` (${rate}SLO ${slo.target} %, ${slo.budgetRemainingPct} % of budget left)`;
+  const left =
+    slo.budgetRemainingPct > 0 ? `${slo.budgetRemainingPct} % of budget left` : 'budget used up';
+  return ` (${rate}SLO ${slo.target} %, ${left})`;
 }
 
 /** One-line summary without markup, e.g. "Payments API is down: HTTP 500". */
