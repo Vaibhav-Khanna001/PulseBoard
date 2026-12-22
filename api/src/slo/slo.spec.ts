@@ -1,4 +1,4 @@
-import { burnLevel, burnRate, errorBudget } from './slo.js';
+import { burnLevel, burnRate, errorBudget, sloAlertType } from './slo.js';
 import type { BurnWindow, WindowCounts } from './slo.js';
 
 const quiet: Record<BurnWindow, WindowCounts> = {
@@ -76,5 +76,17 @@ describe('errorBudget', () => {
       allowedFailures: 0,
       remainingPct: 100,
     });
+  });
+});
+
+describe('sloAlertType', () => {
+  it('alerts on escalation and on recovery, but not on a step down to a ticket', () => {
+    expect(sloAlertType('NONE', 'TICKET')).toBe('slo.ticket');
+    expect(sloAlertType('NONE', 'PAGE')).toBe('slo.page');
+    expect(sloAlertType('TICKET', 'PAGE')).toBe('slo.page');
+    expect(sloAlertType('PAGE', 'TICKET')).toBeNull();
+    expect(sloAlertType('PAGE', 'NONE')).toBe('slo.recovered');
+    expect(sloAlertType('TICKET', 'NONE')).toBe('slo.recovered');
+    expect(sloAlertType('NONE', 'NONE')).toBeNull();
   });
 });

@@ -47,6 +47,22 @@ export class SloService {
     );
   }
 
+  /** Check counts over the SLO window, from hourly roll-ups, for many monitors at once. */
+  async monthCounts(monitorIds: string[]): Promise<Map<string, WindowCounts>> {
+    // shortcut: roll-ups lag raw checks by up to 10 minutes; fine for a 30-day window.
+    const rows: (WindowCounts & { monitorId: string })[] = await this.dataSource.query(
+      `SELECT m.id AS "monitorId",
+              coalesce(sum(r.checks), 0)::int AS total,
+              coalesce(sum(r.checks - r.up_checks), 0)::int AS failed
+         FROM unnest($1::uuid[]) AS m(id)
+         LEFT JOIN check_rollups_hourly r
+           ON r.monitor_id = m.id AND r.hour >= date_trunc('hour', now()) - $2::interval
+        GROUP BY m.id`,
+      [monitorIds, `${SLO_WINDOW_DAYS} days`],
+    );
+    return new Map(rows.map((r) => [r.monitorId, { total: r.total, failed: r.failed }]));
+  }
+
   /** The 30-day error budget and current burn rates for one monitor's SLO. */
   async budget(monitorId: string): Promise<SloDto> {
     const [monitor]: { sloTarget: number | null }[] = await this.dataSource.query(
@@ -57,15 +73,7 @@ export class SloService {
     if (monitor.sloTarget === null) throw new NotFoundException('This monitor has no SLO');
     const target = monitor.sloTarget;
 
-    // shortcut: 30-day counts come from hourly roll-ups, so the last ~10 minutes
-    // of checks are missing until the next roll-up; fine for a 30-day window.
-    const [month]: WindowCounts[] = await this.dataSource.query(
-      `SELECT coalesce(sum(checks), 0)::int AS total,
-              coalesce(sum(checks - up_checks), 0)::int AS failed
-         FROM check_rollups_hourly
-        WHERE monitor_id = $1 AND hour >= date_trunc('hour', now()) - $2::interval`,
-      [monitorId, `${SLO_WINDOW_DAYS} days`],
-    );
+    const month = (await this.monthCounts([monitorId])).get(monitorId)!;
     const windows = (await this.windowCounts([monitorId])).get(monitorId)!;
     const budget = errorBudget(month, target);
 

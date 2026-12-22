@@ -9,7 +9,23 @@
 export const ALERT_CHANNELS = ['slack', 'discord', 'webhook'] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
 
-export type AlertEventType = 'incident.opened' | 'incident.resolved' | 'test';
+export type AlertEventType =
+  | 'incident.opened'
+  | 'incident.resolved'
+  | 'slo.page'
+  | 'slo.ticket'
+  | 'slo.recovered'
+  | 'test';
+
+/** Burn-rate facts for the slo.* events. */
+export interface SloAlertFacts {
+  /** Availability objective in percent. */
+  target: number;
+  /** The rule's long window ("1h" for a page, "6h" for a ticket) and its burn rate. */
+  window: string;
+  burnRate: number | null;
+  budgetRemainingPct: number;
+}
 
 export interface AlertEvent {
   type: AlertEventType;
@@ -21,9 +37,29 @@ export interface AlertEvent {
   resolvedAt: Date | null;
   /** Link to the monitor's page in PulseBoard, when PUBLIC_URL is configured. */
   link: string | null;
+  /** Set on slo.* events. */
+  slo?: SloAlertFacts;
 }
 
-const COLORS = { down: 0xdc2626, up: 0x16a34a, test: 0x2563eb } as const;
+const COLORS = { down: 0xdc2626, up: 0x16a34a, warn: 0xd97706, test: 0x2563eb } as const;
+
+const EMOJI: Record<AlertEventType, string> = {
+  'incident.opened': '🔴',
+  'incident.resolved': '🟢',
+  'slo.page': '🚨',
+  'slo.ticket': '🟠',
+  'slo.recovered': '🟢',
+  test: '🔔',
+};
+
+const COLOR: Record<AlertEventType, number> = {
+  'incident.opened': COLORS.down,
+  'incident.resolved': COLORS.up,
+  'slo.page': COLORS.down,
+  'slo.ticket': COLORS.warn,
+  'slo.recovered': COLORS.up,
+  test: COLORS.test,
+};
 
 export function detectChannel(webhookUrl: string): AlertChannel {
   const { hostname, pathname } = new URL(webhookUrl);
@@ -53,10 +89,22 @@ export function durationSeconds(e: AlertEvent): number | null {
   return Math.round((e.resolvedAt.getTime() - e.startedAt.getTime()) / 1000);
 }
 
+function burnText(slo: SloAlertFacts | undefined): string {
+  if (!slo) return '';
+  const rate = slo.burnRate === null ? '' : `${slo.burnRate}x over the last ${slo.window}, `;
+  return ` (${rate}SLO ${slo.target} %, ${slo.budgetRemainingPct} % of budget left)`;
+}
+
 /** One-line summary without markup, e.g. "Payments API is down: HTTP 500". */
 export function summary(e: AlertEvent): string {
   const name = e.monitor.name;
   switch (e.type) {
+    case 'slo.page':
+      return `${name} is burning its error budget fast${burnText(e.slo)}`;
+    case 'slo.ticket':
+      return `${name} is burning its error budget${burnText(e.slo)}`;
+    case 'slo.recovered':
+      return `${name} is back within its error budget burn rate${burnText(e.slo)}`;
     case 'incident.opened':
       return `${name} is down: ${e.cause ?? 'check failed'}`;
     case 'incident.resolved':
@@ -66,21 +114,8 @@ export function summary(e: AlertEvent): string {
   }
 }
 
-function emoji(type: AlertEventType): string {
-  return type === 'incident.opened'
-    ? '🔴'
-    : type === 'incident.resolved'
-      ? '🟢'
-      : '🔔';
-}
-
-function color(type: AlertEventType): number {
-  return type === 'incident.opened'
-    ? COLORS.down
-    : type === 'incident.resolved'
-      ? COLORS.up
-      : COLORS.test;
-}
+const emoji = (type: AlertEventType) => EMOJI[type];
+const color = (type: AlertEventType) => COLOR[type];
 
 export function buildPayload(
   channel: AlertChannel,
@@ -116,12 +151,16 @@ export function buildPayload(
     event: e.type,
     text,
     monitor: e.monitor,
-    incident: {
-      cause: e.cause,
-      startedAt: e.startedAt.toISOString(),
-      resolvedAt: e.resolvedAt?.toISOString() ?? null,
-      durationSeconds: durationSeconds(e),
-    },
+    ...(e.slo
+      ? { slo: e.slo }
+      : {
+          incident: {
+            cause: e.cause,
+            startedAt: e.startedAt.toISOString(),
+            resolvedAt: e.resolvedAt?.toISOString() ?? null,
+            durationSeconds: durationSeconds(e),
+          },
+        }),
     link: e.link,
   };
 }

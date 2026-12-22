@@ -89,3 +89,18 @@ export function errorBudget(
     remainingPct: Math.round(remainingPct * 100) / 100,
   };
 }
+
+const LEVEL_RANK: Record<SloAlertLevel, number> = { NONE: 0, TICKET: 1, PAGE: 2 };
+
+/**
+ * What to send when the level changes: escalations and the all-clear alert,
+ * a step down from PAGE to TICKET stays quiet (the page already went out).
+ */
+export function sloAlertType(
+  previous: SloAlertLevel,
+  next: SloAlertLevel,
+): 'slo.page' | 'slo.ticket' | 'slo.recovered' | null {
+  if (LEVEL_RANK[next] > LEVEL_RANK[previous]) return next === 'PAGE' ? 'slo.page' : 'slo.ticket';
+  if (next === 'NONE' && previous !== 'NONE') return 'slo.recovered';
+  return null;
+}

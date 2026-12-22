@@ -10,6 +10,8 @@ import { createDataSource, typeOrmOptions } from '../src/database.config.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
 import { ChecksModule } from '../src/checks/checks.module.js';
 import { IncidentsModule } from '../src/incidents/incidents.module.js';
+import { AlertsService } from '../src/alerts/alerts.service.js';
+import { SloAlertService } from '../src/slo/slo-alert.service.js';
 import { SloModule } from '../src/slo/slo.module.js';
 import { SloService } from '../src/slo/slo.service.js';
 import { RollupService } from '../src/stats/rollup.service.js';
@@ -48,14 +50,19 @@ describe('SloService (PostgreSQL)', () => {
 
   afterAll(() => moduleRef.close());
 
-  const createMonitor = (name: string, sloTarget: number | null = 99) =>
-    dataSource
-      .getRepository(Monitor)
-      .save(
-        dataSource
-          .getRepository(Monitor)
-          .create({ name: `${PREFIX}${name}`, url: 'https://example.com', sloTarget }),
-      );
+  const createMonitor = (
+    name: string,
+    sloTarget: number | null = 99,
+    overrides: Partial<Monitor> = {},
+  ) =>
+    dataSource.getRepository(Monitor).save(
+      dataSource.getRepository(Monitor).create({
+        name: `${PREFIX}${name}`,
+        url: 'https://example.com',
+        sloTarget,
+        ...overrides,
+      }),
+    );
 
   /** Inserts checks at the given ages, then rolls them up so the 30-day budget sees them. */
   const insertChecks = async (
@@ -145,5 +152,60 @@ describe('SloService (PostgreSQL)', () => {
     await expect(slo.budget('00000000-0000-4000-8000-000000000000')).rejects.toThrow(
       'Monitor not found',
     );
+  });
+
+  describe('burn-rate alerts', () => {
+    const WEBHOOK = 'https://hooks.slack.com/services/T0/B0/x';
+    const burst = range(10, 1, 1, (i) => i >= 3); // 3 of 10 checks failed in the last 10 minutes
+    const levelOf = async (id: string) =>
+      (await dataSource.getRepository(Monitor).findOneByOrFail({ id })).sloAlertLevel;
+    /** The alert events queued for one monitor, in order. */
+    const eventsFor = (
+      notify: { mock: { calls: Parameters<AlertsService['notify']>[] } },
+      id: string,
+    ) => notify.mock.calls.map(([, event]) => event).filter((e) => e.monitor.id === id);
+
+    it('pages once when the budget burns fast, then sends the all-clear', async () => {
+      const notify = vi.spyOn(moduleRef.get(AlertsService), 'notify').mockImplementation(() => {});
+      const job = moduleRef.get(SloAlertService);
+      const m = await createMonitor('alert', 99, { webhookUrl: WEBHOOK });
+      await insertChecks(m.id, burst);
+
+      await job.evaluate();
+      await job.evaluate(); // no change: no second page
+
+      expect(await levelOf(m.id)).toBe('PAGE');
+      expect(eventsFor(notify, m.id).map((e) => e.type)).toEqual(['slo.page']);
+      expect(eventsFor(notify, m.id)[0].slo).toEqual({
+        target: 99,
+        window: '1h',
+        burnRate: 30,
+        budgetRemainingPct: -2900, // 3 failures against 0.1 allowed (1 % of 10 checks)
+      });
+
+      await dataSource.query('UPDATE check_results SET is_up = true WHERE monitor_id = $1', [m.id]);
+      await job.evaluate();
+
+      expect(await levelOf(m.id)).toBe('NONE');
+      expect(eventsFor(notify, m.id).map((e) => e.type)).toEqual(['slo.page', 'slo.recovered']);
+      notify.mockRestore();
+    });
+
+    it('tracks the level without a webhook, and clears it when the SLO is removed', async () => {
+      const notify = vi.spyOn(moduleRef.get(AlertsService), 'notify').mockImplementation(() => {});
+      const job = moduleRef.get(SloAlertService);
+      const m = await createMonitor('silent');
+      await insertChecks(m.id, burst);
+
+      await job.evaluate();
+      expect(await levelOf(m.id)).toBe('PAGE');
+
+      await dataSource.getRepository(Monitor).update(m.id, { sloTarget: null });
+      await job.evaluate();
+
+      expect(await levelOf(m.id)).toBe('NONE');
+      expect(eventsFor(notify, m.id)).toEqual([]);
+      notify.mockRestore();
+    });
   });
 });

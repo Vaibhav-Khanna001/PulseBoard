@@ -107,3 +107,40 @@ describe('buildPayload', () => {
     ]);
   });
 });
+
+describe('SLO burn-rate alerts', () => {
+  const page: AlertEvent = {
+    ...opened,
+    type: 'slo.page',
+    cause: null,
+    slo: { target: 99.9, window: '1h', burnRate: 20, budgetRemainingPct: 72.5 },
+  };
+
+  it('says how fast the budget burns and how much is left', () => {
+    expect(summary(page)).toBe(
+      'Payments API is burning its error budget fast (20x over the last 1h, SLO 99.9 %, 72.5 % of budget left)',
+    );
+    expect(summary({ ...page, type: 'slo.ticket' })).toMatch(
+      /^Payments API is burning its error budget \(/,
+    );
+    const recovered = { ...page, type: 'slo.recovered' as const };
+    expect(summary({ ...recovered, slo: { ...page.slo!, burnRate: null } })).toBe(
+      'Payments API is back within its error budget burn rate (SLO 99.9 %, 72.5 % of budget left)',
+    );
+  });
+
+  it('colours pages red and tickets amber on Discord', () => {
+    expect(buildPayload('discord', page).embeds).toEqual([
+      expect.objectContaining({ color: 0xdc2626, title: expect.stringMatching(/^🚨 /) }),
+    ]);
+    expect(buildPayload('discord', { ...page, type: 'slo.ticket' }).embeds).toEqual([
+      expect.objectContaining({ color: 0xd97706, title: expect.stringMatching(/^🟠 /) }),
+    ]);
+  });
+
+  it('sends the SLO facts instead of an incident to other endpoints', () => {
+    const body = buildPayload('webhook', page);
+    expect(body).toMatchObject({ event: 'slo.page', slo: page.slo });
+    expect(body).not.toHaveProperty('incident');
+  });
+});
