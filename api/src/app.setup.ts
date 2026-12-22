@@ -1,0 +1,30 @@
+import { ValidationPipe } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+
+/**
+ * Applies the app-wide HTTP configuration. Shared by main.ts and the HTTP
+ * end-to-end tests, so the tests exercise exactly what production runs.
+ */
+export function configureApp(app: INestApplication): void {
+  // Every route lives under /api, so Nginx (and the Vite dev proxy) can forward
+  // one prefix to the API and serve everything else as the React app.
+  app.setGlobalPrefix('api');
+
+  // Every request body and query is validated against its DTO:
+  // unknown fields are rejected (400) and values are converted to their declared types.
+  app.useGlobalPipes(
+    new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+  );
+
+  // Interactive API docs at /api/docs (OpenAPI JSON at /api/docs-json).
+  const openApi = new DocumentBuilder()
+    .setTitle('PulseBoard API')
+    .setDescription(
+      'Uptime monitoring and public status pages: monitors, scheduled HTTP checks, ' +
+        'incidents, uptime and latency analytics.',
+    )
+    .setVersion('1.0')
+    .build();
+  SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, openApi));
+}
