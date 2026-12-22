@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useSyncExternalStore } from 'react'
 import { api, ApiError } from './client.ts'
 import type {
+  AlertDelivery,
   CheckResult,
   Incident,
   Monitor,
@@ -151,5 +152,12 @@ export function useCheckNow(id: string) {
   return useMutation({
     mutationFn: () => api<CheckResult>(`/monitors/${id}/check`, { method: 'POST' }),
     onSuccess: invalidateAll,
+  })
+}
+
+/** Sends a test alert to the monitor's webhook and returns the delivery result. */
+export function useSendTestAlert(id: string) {
+  return useMutation({
+    mutationFn: () => api<AlertDelivery>(`/monitors/${id}/alerts/test`, { method: 'POST' }),
   })
 }

@@ -11,6 +11,9 @@ export type StatsRange = (typeof STATS_RANGES)[number]
 
 export type OverallStatus = 'OPERATIONAL' | 'PARTIAL_OUTAGE' | 'MAJOR_OUTAGE'
 
+/** Which kind of webhook receives a monitor's alerts. */
+export type AlertChannel = 'slack' | 'discord' | 'webhook'
+
 export interface Monitor {
   id: string
   name: string
@@ -22,6 +25,8 @@ export interface Monitor {
   failureThreshold: number
   isActive: boolean
   isPublic: boolean
+  /** The webhook URL itself is write-only (it contains a secret); this says where alerts go. */
+  alertChannel: AlertChannel | null
   status: MonitorStatus
   consecutiveFailures: number
   nextCheckAt: string
@@ -95,6 +100,17 @@ export interface MonitorInput {
   failureThreshold: number
   expectedStatus: number | null
   isPublic: boolean
+  /** Omit to keep the saved webhook; null removes it. */
+  webhookUrl?: string | null
+}
+
+/** POST /monitors/:id/alerts/test */
+export interface AlertDelivery {
+  delivered: boolean
+  channel: AlertChannel
+  statusCode: number | null
+  error: string | null
+  attempts: number
 }
 
 export type MonitorUpdate = Partial<MonitorInput> & { isActive?: boolean }

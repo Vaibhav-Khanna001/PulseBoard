@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { ApiError } from '../api/client.ts'
 import { useCreateMonitor, useUpdateMonitor } from '../api/hooks.ts'
 import { MONITOR_METHODS, type Monitor, type MonitorInput, type MonitorMethod } from '../api/types.ts'
+import { alertChannelLabel } from '../lib/format.ts'
 import { primaryButton, secondaryButton } from '../lib/styles.ts'
 
 interface FormValues {
@@ -13,6 +14,9 @@ interface FormValues {
   failureThreshold: string
   expectedStatus: string
   isPublic: boolean
+  /** A new webhook URL; blank keeps the saved one when editing. */
+  webhookUrl: string
+  removeWebhook: boolean
 }
 
 const DEFAULTS: FormValues = {
@@ -24,6 +28,8 @@ const DEFAULTS: FormValues = {
   failureThreshold: '2',
   expectedStatus: '',
   isPublic: true,
+  webhookUrl: '',
+  removeWebhook: false,
 }
 
 function fromMonitor(m: Monitor): FormValues {
@@ -36,10 +42,14 @@ function fromMonitor(m: Monitor): FormValues {
     failureThreshold: String(m.failureThreshold),
     expectedStatus: m.expectedStatus === null ? '' : String(m.expectedStatus),
     isPublic: m.isPublic,
+    // The API never returns the saved URL (it contains a secret), so the field starts blank.
+    webhookUrl: '',
+    removeWebhook: false,
   }
 }
 
 function toInput(v: FormValues): MonitorInput {
+  const webhookUrl = v.webhookUrl.trim()
   return {
     name: v.name,
     url: v.url,
@@ -49,6 +59,8 @@ function toInput(v: FormValues): MonitorInput {
     failureThreshold: Number(v.failureThreshold),
     expectedStatus: v.expectedStatus.trim() === '' ? null : Number(v.expectedStatus),
     isPublic: v.isPublic,
+    // A new URL replaces the saved one; "turn off" sends null; otherwise leave it as it is.
+    ...(webhookUrl ? { webhookUrl } : v.removeWebhook ? { webhookUrl: null } : {}),
   }
 }
 
@@ -193,6 +205,14 @@ export function MonitorForm({
           Show on the public status page
         </label>
 
+        <WebhookField
+          savedChannel={monitor?.alertChannel ?? null}
+          value={values.webhookUrl}
+          remove={values.removeWebhook}
+          onChange={(v) => set('webhookUrl', v)}
+          onRemoveChange={(v) => set('removeWebhook', v)}
+        />
+
         <div className="flex justify-end gap-2 border-t border-black/10 pt-4">
           <button type="button" onClick={onClose} className={secondaryButton}>
             Cancel
@@ -203,6 +223,64 @@ export function MonitorForm({
         </div>
       </form>
     </dialog>
+  )
+}
+
+function WebhookField({
+  savedChannel,
+  value,
+  remove,
+  onChange,
+  onRemoveChange,
+}: {
+  savedChannel: Monitor['alertChannel']
+  value: string
+  remove: boolean
+  onChange: (value: string) => void
+  onRemoveChange: (value: boolean) => void
+}) {
+  const hintId = useId()
+  return (
+    <div className="space-y-2 border-t border-black/10 pt-4">
+      <Field label="Alert webhook (optional)">
+        {(id) => (
+          <input
+            id={id}
+            name="webhookUrl"
+            inputMode="url"
+            autoComplete="off"
+            aria-describedby={hintId}
+            value={value}
+            disabled={remove}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={
+              savedChannel === 'webhook'
+                ? 'A webhook is saved. Paste a URL to replace it'
+                : savedChannel
+                  ? `${alertChannelLabel(savedChannel)} webhook is saved. Paste a URL to replace it`
+                  : 'https://hooks.slack.com/services/…'
+            }
+            className={inputClass}
+          />
+        )}
+      </Field>
+      <p id={hintId} className="text-xs text-ink-muted">
+        A Slack or Discord incoming webhook, or any URL that accepts JSON. PulseBoard posts to it when an incident opens and
+        when it resolves.
+      </p>
+      {savedChannel && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            name="removeWebhook"
+            checked={remove}
+            onChange={(e) => onRemoveChange(e.target.checked)}
+            className="size-4 accent-ink"
+          />
+          Turn off alerts for this monitor
+        </label>
+      )}
+    </div>
   )
 }
 

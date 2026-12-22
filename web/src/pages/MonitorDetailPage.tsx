@@ -1,14 +1,32 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError, errorMessage } from '../api/client.ts'
-import { useCheckNow, useChecks, useDeleteMonitor, useIncidents, useMonitor, useStats, useUpdateMonitor } from '../api/hooks.ts'
+import {
+  useCheckNow,
+  useChecks,
+  useDeleteMonitor,
+  useIncidents,
+  useMonitor,
+  useSendTestAlert,
+  useStats,
+  useUpdateMonitor,
+} from '../api/hooks.ts'
 import { STATS_RANGES, type Monitor, type StatsRange } from '../api/types.ts'
 import { LatencyChart } from '../components/LatencyChart.tsx'
 import { MonitorForm } from '../components/MonitorForm.tsx'
 import { EmptyState, ErrorPanel, Skeleton } from '../components/QueryState.tsx'
 import { StatTile } from '../components/StatTile.tsx'
 import { StatusBadge, StatusDot } from '../components/StatusBadge.tsx'
-import { formatDateTime, formatDuration, formatInterval, formatMs, formatPct, formatTime, timeAgo } from '../lib/format.ts'
+import {
+  alertChannelLabel,
+  formatDateTime,
+  formatDuration,
+  formatInterval,
+  formatMs,
+  formatPct,
+  formatTime,
+  timeAgo,
+} from '../lib/format.ts'
 import { dangerButton, primaryButton, secondaryButton } from '../lib/styles.ts'
 import { useNow } from '../lib/useNow.ts'
 import { NotFoundPage } from './NotFoundPage.tsx'
@@ -73,14 +91,16 @@ function Header({ monitor, now }: { monitor: Monitor; now: number }) {
   const checkNow = useCheckNow(monitor.id)
   const update = useUpdateMonitor(monitor.id)
   const remove = useDeleteMonitor()
+  const testAlert = useSendTestAlert(monitor.id)
   const lastCheck = checkNow.data
+  const delivery = testAlert.data
 
   const onDelete = () => {
     const ok = window.confirm(`Delete "${monitor.name}"? Its check history and incidents are deleted too.`)
     if (ok) remove.mutate(monitor.id, { onSuccess: () => void navigate('/', { replace: true }) })
   }
 
-  const actionError = checkNow.error ?? update.error ?? remove.error
+  const actionError = checkNow.error ?? update.error ?? remove.error ?? testAlert.error
 
   return (
     <section className="rounded-xl border border-black/10 bg-surface p-5">
@@ -101,7 +121,8 @@ function Header({ monitor, now }: { monitor: Monitor; now: number }) {
           <p className="mt-2 text-sm text-ink-muted">
             Every {formatInterval(monitor.intervalSeconds)} · timeout {formatMs(monitor.timeoutMs)} · down after{' '}
             {monitor.failureThreshold} {monitor.failureThreshold === 1 ? 'failure' : 'failures'} · expects{' '}
-            {monitor.expectedStatus ?? 'any status below 400'} · {monitor.isPublic ? 'public' : 'private'} · last
+            {monitor.expectedStatus ?? 'any status below 400'} · {monitor.isPublic ? 'public' : 'private'} ·{' '}
+            {monitor.alertChannel ? `alerts to ${alertChannelLabel(monitor.alertChannel)}` : 'no alerts'} · last
             checked {timeAgo(monitor.lastCheckedAt, now)}
           </p>
         </div>
@@ -118,6 +139,16 @@ function Header({ monitor, now }: { monitor: Monitor; now: number }) {
           >
             {monitor.isActive ? 'Pause' : 'Resume'}
           </button>
+          {monitor.alertChannel && (
+            <button
+              type="button"
+              className={secondaryButton}
+              disabled={testAlert.isPending}
+              onClick={() => testAlert.mutate()}
+            >
+              {testAlert.isPending ? 'Sending…' : 'Send test alert'}
+            </button>
+          )}
           <button type="button" className={secondaryButton} onClick={() => setEditing(true)}>
             Edit
           </button>
@@ -134,6 +165,22 @@ function Header({ monitor, now }: { monitor: Monitor; now: number }) {
           {lastCheck.statusCode !== null && ` · HTTP ${lastCheck.statusCode}`}
           {lastCheck.responseTimeMs !== null && ` · ${formatMs(lastCheck.responseTimeMs)}`}
           {lastCheck.error && !lastCheck.isUp && ` · ${lastCheck.error}`}
+        </p>
+      )}
+      {delivery && !testAlert.isPending && (
+        <p role="status" className="mt-4 flex items-center gap-2 rounded-lg bg-page px-3 py-2 text-sm">
+          <StatusDot status={delivery.delivered ? 'UP' : 'DOWN'} />
+          {delivery.delivered ? (
+            <>
+              Test alert delivered to {alertChannelLabel(delivery.channel)}
+              {delivery.statusCode !== null && ` · HTTP ${delivery.statusCode}`}
+            </>
+          ) : (
+            <>
+              Test alert failed after {delivery.attempts} {delivery.attempts === 1 ? 'attempt' : 'attempts'}:{' '}
+              {delivery.error}
+            </>
+          )}
         </p>
       )}
       {actionError && (
