@@ -276,6 +276,12 @@ describe('TLS certificates', () => {
       server.close();
     }
   });
+
+  it('refuses private addresses when guarded, before connecting', async () => {
+    expect(
+      await guarded.check({ ...base, type: 'TLS', url: 'https://localhost:59999' }),
+    ).toMatchObject({ isUp: false, error: 'Blocked: 127.0.0.1 is a private address' });
+  });
 });
 
 describe('Heartbeat checks', () => {

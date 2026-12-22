@@ -225,11 +225,11 @@ Indexes:
 
 ## Testing
 
-208 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
+209 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| Unit (`npm test`) | 134 | The incident state machine; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord and plain webhooks; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
+| Unit (`npm test`) | 135 | The incident state machine; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord and plain webhooks; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
 | Job claiming | 3 | Eight concurrent claimers over 200 due monitors never receive the same monitor. Paused and not-yet-due monitors are skipped. |
 | Check recording | 8 | TCP and heartbeat monitors recorded end to end. A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. One alert is sent when the incident opens and one when it resolves, none without a webhook, and an unreachable webhook never affects the recorded check. |
 | Stats SQL | 12 | Exact uptime, average and p95 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. |
