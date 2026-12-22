@@ -7,7 +7,10 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiHideProperty, ApiProperty } from '@nestjs/swagger';
+import { Exclude, Expose } from 'class-transformer';
+import { ALERT_CHANNELS, detectChannel } from '../alerts/alert-message.js';
+import type { AlertChannel } from '../alerts/alert-message.js';
 import {
   MONITOR_LIMITS as L,
   MONITOR_METHODS,
@@ -94,6 +97,23 @@ export class Monitor {
   @Column({ type: 'int', nullable: true })
   @ApiProperty({ type: 'integer', nullable: true })
   lastResponseTimeMs: number | null;
+
+  /**
+   * Where incident alerts are POSTed; null turns alerts off. Slack and Discord
+   * webhook URLs contain a secret token, so the API never returns this field
+   * (MonitorsController serializes with ClassSerializerInterceptor).
+   */
+  @Column({ type: 'text', nullable: true })
+  @ApiHideProperty()
+  @Exclude({ toPlainOnly: true })
+  webhookUrl: string | null;
+
+  /** Which kind of webhook receives this monitor's alerts; null when alerts are off. */
+  @ApiProperty({ enum: ALERT_CHANNELS, nullable: true })
+  @Expose()
+  get alertChannel(): AlertChannel | null {
+    return this.webhookUrl ? detectChannel(this.webhookUrl) : null;
+  }
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

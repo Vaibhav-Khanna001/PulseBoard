@@ -50,4 +50,25 @@ describe('CreateMonitorDto', () => {
   it('allows expectedStatus to be null', async () => {
     expect(await errorsFor({ ...valid, expectedStatus: null })).toEqual([]);
   });
+  describe('webhookUrl', () => {
+    it.each([
+      'https://hooks.slack.com/services/T0/B0/xyz',
+      'https://discord.com/api/webhooks/1/abc',
+      'http://localhost:4000/hook',
+    ])('accepts %s', async (webhookUrl) => {
+      expect(await errorsFor({ ...valid, webhookUrl })).toEqual([]);
+    });
+
+    it.each(['not a url', 'ftp://example.com/hook'])('rejects %s', async (webhookUrl) => {
+      expect(await errorsFor({ ...valid, webhookUrl })).toContain(
+        'webhookUrl must be an http(s) URL',
+      );
+    });
+
+    it('treats a blank value as "no webhook"', async () => {
+      const dto = plainToInstance(CreateMonitorDto, { ...valid, webhookUrl: '  ' });
+      expect(dto.webhookUrl).toBeNull();
+      expect(await validate(dto)).toEqual([]);
+    });
+  });
 });

@@ -156,6 +156,43 @@ describe('REST API (HTTP end to end)', () => {
     expect(['OPERATIONAL', 'PARTIAL_OUTAGE', 'MAJOR_OUTAGE']).toContain(res.body.overall);
   });
 
+  it('stores an alert webhook but never returns its secret URL', async () => {
+    const secret = 'https://hooks.slack.com/services/T000/B000/secret-token';
+    const m = await createMonitor({ webhookUrl: secret });
+    expect(m).toMatchObject({ alertChannel: 'slack' });
+    expect(m).not.toHaveProperty('webhookUrl');
+
+    // Not in any read either: one monitor, the list, or the status page.
+    const reads = await Promise.all([
+      request(http).get(`/api/monitors/${m.id}`).expect(200),
+      request(http).get('/api/monitors').expect(200),
+      request(http).get('/api/status').expect(200),
+    ]);
+    for (const res of reads) expect(JSON.stringify(res.body)).not.toContain('secret-token');
+    expect(reads[0].body).toMatchObject({ alertChannel: 'slack' });
+
+    // Still stored, so alerts can be sent.
+    const stored = await app.get(DataSource).getRepository(Monitor).findOneByOrFail({ id: m.id });
+    expect(stored.webhookUrl).toBe(secret);
+
+    // Other edits keep it; null (or a blank field) removes it.
+    const renamed = await request(http)
+      .patch(`/api/monitors/${m.id}`)
+      .send({ name: `${PREFIX}renamed` })
+      .expect(200);
+    expect(renamed.body).toMatchObject({ alertChannel: 'slack' });
+    const cleared = await request(http)
+      .patch(`/api/monitors/${m.id}`)
+      .send({ webhookUrl: '' })
+      .expect(200);
+    expect(cleared.body).toMatchObject({ alertChannel: null });
+
+    await request(http)
+      .patch(`/api/monitors/${m.id}`)
+      .send({ webhookUrl: 'not a url' })
+      .expect(400);
+  });
+
   it('deletes a monitor with its history', async () => {
     const m = await createMonitor();
     await request(http).post(`/api/monitors/${m.id}/check`).expect(201);

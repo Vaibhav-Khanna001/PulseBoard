@@ -1,5 +1,6 @@
 import {
   Body,
+  ClassSerializerInterceptor,
   Controller,
   Delete,
   Get,
@@ -9,6 +10,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiCreatedResponse,
@@ -25,6 +27,8 @@ import { MonitorsService } from './monitors.service.js';
 
 @ApiTags('monitors')
 @Controller('monitors')
+// Applies the entity's @Exclude/@Expose rules: hides webhookUrl, adds alertChannel.
+@UseInterceptors(ClassSerializerInterceptor)
 export class MonitorsController {
   constructor(private readonly monitors: MonitorsService) {}
 
