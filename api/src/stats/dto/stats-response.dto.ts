@@ -29,7 +29,10 @@ export class MonitorStatsDto {
   /** Average latency of successful checks, in ms. */
   @ApiProperty({ type: 'integer', nullable: true })
   avgMs: number | null;
-  /** 95th percentile latency of successful checks, in ms. */
+  /**
+   * 95th percentile latency of successful checks, in ms. For 30d and 90d it is
+   * estimated from the hourly latency histograms.
+   */
   @ApiProperty({ type: 'integer', nullable: true })
   p95Ms: number | null;
   /** Latency and uptime over time, oldest bucket first. */

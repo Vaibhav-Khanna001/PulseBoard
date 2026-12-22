@@ -8,6 +8,7 @@ import type {
   SeriesPointDto,
   StatusPageDto,
 } from './dto/stats-response.dto.js';
+import { histogramQuantile } from './rollups.js';
 import { RANGE_SQL } from './stats.types.js';
 import type { OverallStatus, StatsRange } from './stats.types.js';
 
@@ -33,7 +34,8 @@ export class StatsService {
 
   /** Uptime %, average and p95 latency, and a time series for one monitor. */
   async monitorStats(monitorId: string, range: StatsRange): Promise<MonitorStatsDto> {
-    const { window, bucket } = RANGE_SQL[range];
+    const { window, bucket, source } = RANGE_SQL[range];
+    if (source === 'rollups') return this.rollupStats(monitorId, range, window, bucket);
 
     const [[summary], series] = await Promise.all([
       this.dataSource.query(
@@ -62,6 +64,50 @@ export class StatsService {
     ]);
 
     return { range, ...summary, series };
+  }
+
+  /**
+   * The same numbers from hourly roll-ups: exact counts, uptime and average
+   * (sums add up across hours), and p95 estimated from the summed histogram.
+   */
+  private async rollupStats(
+    monitorId: string,
+    range: StatsRange,
+    window: string,
+    bucket: string,
+  ): Promise<MonitorStatsDto> {
+    const [[summary], [{ histogram }], series] = await Promise.all([
+      this.dataSource.query(
+        `SELECT coalesce(sum(checks), 0)::int                                          AS "totalChecks",
+                round(100.0 * sum(up_checks) / NULLIF(sum(checks), 0), 2)::float       AS "uptimePct",
+                round(sum(latency_sum_ms)::numeric / NULLIF(sum(latency_count), 0))::int AS "avgMs"
+           FROM check_rollups_hourly
+          WHERE monitor_id = $1 AND hour >= now() - $2::interval`,
+        [monitorId, window],
+      ) as Promise<Omit<MonitorStatsDto, 'range' | 'series' | 'p95Ms'>[]>,
+      // Adds the hours' histograms slot by slot.
+      this.dataSource.query(
+        `SELECT array_agg(total ORDER BY slot) AS histogram
+           FROM (SELECT h.slot, sum(h.n)::int AS total
+                   FROM check_rollups_hourly r,
+                        unnest(r.latency_histogram) WITH ORDINALITY AS h(n, slot)
+                  WHERE r.monitor_id = $1 AND r.hour >= now() - $2::interval
+                  GROUP BY h.slot) t`,
+        [monitorId, window],
+      ) as Promise<{ histogram: number[] | null }[]>,
+      this.dataSource.query(
+        `SELECT date_bin($3::interval, hour, TIMESTAMPTZ '2000-01-01')                      AS bucket,
+                round(sum(latency_sum_ms)::numeric / NULLIF(sum(latency_count), 0))::int AS "avgMs",
+                round(100.0 * sum(up_checks) / sum(checks), 2)::float                    AS "uptimePct",
+                sum(checks)::int                                                         AS checks
+           FROM check_rollups_hourly
+          WHERE monitor_id = $1 AND hour >= now() - $2::interval
+          GROUP BY 1
+          ORDER BY 1`,
+        [monitorId, window, bucket],
+      ) as Promise<SeriesPointDto[]>,
+    ]);
+    return { range, ...summary, p95Ms: histogramQuantile(histogram ?? [], 0.95), series };
   }
 
   /** Latest checks, newest first. */

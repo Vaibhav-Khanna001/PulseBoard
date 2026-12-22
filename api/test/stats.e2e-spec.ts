@@ -12,6 +12,7 @@ import { Incident } from '../src/incidents/incident.entity.js';
 import { IncidentsModule } from '../src/incidents/incidents.module.js';
 import { Monitor } from '../src/monitors/monitor.entity.js';
 import type { MonitorStatus } from '../src/monitors/monitor.types.js';
+import { RollupService } from '../src/stats/rollup.service.js';
 import { StatsModule } from '../src/stats/stats.module.js';
 import { StatsService } from '../src/stats/stats.service.js';
 
@@ -134,6 +135,53 @@ describe('StatsService (PostgreSQL)', () => {
       const m = await createMonitor('empty');
       expect(await stats.monitorStats(m.id, '24h')).toEqual({
         range: '24h',
+        totalChecks: 0,
+        uptimePct: null,
+        avgMs: null,
+        p95Ms: null,
+        series: [],
+      });
+    });
+  });
+
+  describe('30d and 90d, from hourly roll-ups', () => {
+    const DAY = 24 * 60;
+
+    it('gives exact counts, uptime and average, and p95 from the histograms', async () => {
+      const m = await createMonitor('rollup-range');
+      // 10 days ago: 98 up at 100..197 ms and 2 down; 40 days ago: one more up check.
+      await insertChecks(m.id, [
+        ...Array.from({ length: 98 }, (_, i) => ({
+          minutesAgo: 10 * DAY - i,
+          isUp: true,
+          ms: 100 + i,
+        })),
+        { minutesAgo: 10 * DAY - 98, isUp: false },
+        { minutesAgo: 10 * DAY - 99, isUp: false },
+        { minutesAgo: 40 * DAY, isUp: true, ms: 30 },
+      ]);
+      await dataSource.query('DELETE FROM check_rollups_hourly'); // roll-ups resume from the newest hour
+      await moduleRef.get(RollupService).rollUp();
+
+      const month = await stats.monitorStats(m.id, '30d');
+      expect(month).toMatchObject({ range: '30d', totalChecks: 100, uptimePct: 98, avgMs: 149 });
+      // Exact p95 is 193 ms; all 98 samples sit in the [100, 200) bucket.
+      expect(month.p95Ms).toBeGreaterThanOrEqual(190);
+      expect(month.p95Ms).toBeLessThanOrEqual(200);
+      expect(month.series.reduce((n, p) => n + p.checks, 0)).toBe(100);
+
+      const quarter = await stats.monitorStats(m.id, '90d');
+      expect(quarter).toMatchObject({ totalChecks: 101, avgMs: 147 }); // (14553 + 30) / 99
+      expect(quarter.series).toHaveLength(2); // one bucket per day with data
+
+      // The 7-day range still reads raw checks, which this monitor has none of.
+      expect(await stats.monitorStats(m.id, '7d')).toMatchObject({ totalChecks: 0 });
+    });
+
+    it('returns nulls, not zeros, without roll-ups', async () => {
+      const m = await createMonitor('rollup-empty');
+      expect(await stats.monitorStats(m.id, '90d')).toEqual({
+        range: '90d',
         totalChecks: 0,
         uptimePct: null,
         avgMs: null,
