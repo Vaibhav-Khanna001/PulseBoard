@@ -79,7 +79,9 @@ const tooltipTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'n
 export function LatencyChart({ series, range, now }: { series: SeriesPoint[]; range: StatsRange; now: number }) {
   const data: Point[] = series.map((p) => ({ ...p, t: Date.parse(p.bucket) }))
   const format = TICK_FORMAT[range]
-  const last = data.length - 1
+  // Index labels against the drawn points: withGaps inserts empty points, so an index into `data` would not match.
+  const points = withGaps(data, BUCKET_MS[range])
+  const last = points.length - 1
 
   return (
     <figure>
@@ -96,7 +98,7 @@ export function LatencyChart({ series, range, now }: { series: SeriesPoint[]; ra
       </ul>
       <LineChart
         responsive
-        data={withGaps(data, BUCKET_MS[range])}
+        data={points}
         margin={{ top: 16, right: 36, bottom: 0, left: 0 }}
         style={{ width: '100%', height: 240 }}
       >
@@ -137,7 +139,7 @@ export function LatencyChart({ series, range, now }: { series: SeriesPoint[]; ra
             isAnimationActive={false}
             // Direct label at the end of each line, on the latest bucket only.
             label={({ index, x, y }: { index?: number; x?: number | string; y?: number | string }) =>
-              index === last && data[last]?.[p.key] != null ? (
+              index === last && points[last]?.[p.key] != null ? (
                 <text x={Number(x) + 6} y={Number(y)} dy={p.dy} fontSize={11} fill={AXIS_TEXT}>
                   {p.label}
                 </text>
