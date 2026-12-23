@@ -64,6 +64,12 @@ export function demoCatalog(self: string): DemoMonitor[] {
       url: 'https://queuezero-web.onrender.com',
       intervalSeconds: 600,
     },
+    {
+      name: 'Portfolio',
+      groupName: 'Live demos',
+      url: 'https://vaibhav-khanna-portfolio.onrender.com',
+      intervalSeconds: 600,
+    },
 
     // Real developer services
     {

@@ -26,11 +26,13 @@ describe('demo catalog', () => {
 
   it('lists the real live demos, public and checked at a polite interval', () => {
     const live = catalog.filter((m) => m.groupName === 'Live demos');
-    expect(live.map((m) => m.name)).toEqual(['QueueZero']);
+    expect(live.map((m) => [m.name, m.url])).toEqual([
+      ['QueueZero', 'https://queuezero-web.onrender.com'],
+      ['Portfolio', 'https://vaibhav-khanna-portfolio.onrender.com'],
+    ]);
     for (const m of live) {
       expect(m.isPublic ?? true).toBe(true);
       expect(m.intervalSeconds).toBeGreaterThanOrEqual(600);
-      expect(m.url).toBe('https://queuezero-web.onrender.com');
     }
   });
 });
