@@ -10,6 +10,7 @@ import { migrations } from './migrations/index.js';
 import { MaintenanceWindow } from './maintenance/maintenance-window.entity.js';
 import { Monitor } from './monitors/monitor.entity.js';
 import { CheckRollup } from './stats/check-rollup.entity.js';
+import { User } from './users/user.entity.js';
 
 /**
  * For the TypeORM CLI only (npm run migration:generate / migration:run).
@@ -28,6 +29,7 @@ export default new DataSource({
     MaintenanceWindow,
     NotificationChannel,
     AlertOutbox,
+    User,
   ],
   migrations,
 });
