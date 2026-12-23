@@ -95,32 +95,38 @@ Behind a company network and a monitor shows `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`
 flowchart LR
     B[Browser] -->|"http :8080"| W[web: Nginx + React SPA]
     W -->|"/api/* reverse proxy"| API
-    subgraph apisvc [api container: NestJS]
-        API[REST controllers]
-        SCH[Scheduler: tick every 5 s]
-        CHK[Checker: fetch with timeout]
+    subgraph apisvc [api: APP_ROLE=api]
+        API[REST controllers, auth, Swagger]
+    end
+    subgraph worksvc ["worker: APP_ROLE=worker (scale out)"]
+        SCH[Scheduler: claims due monitors]
+        CHK[Probes: HTTP, keyword, JSON, TCP, DNS, TLS, heartbeat]
         ALR[Alert dispatcher: outbox, retries with backoff]
+        JOBS[Roll-ups, retention, maintenance sync, SLO burn rates]
     end
     API --> DB[(PostgreSQL 16)]
-    SCH -->|"claim due monitors: FOR UPDATE SKIP LOCKED"| DB
+    SCH -->|"claim: FOR UPDATE SKIP LOCKED"| DB
     SCH --> CHK
-    CHK -->|"GET / HEAD / TCP / DNS / TLS"| EXT[Monitored endpoints]
-    CHK -->|"check result, status, incident and alert rows: one transaction"| DB
+    CHK --> EXT[Monitored endpoints]
+    CHK -->|"check, status, incident and alert rows: one transaction"| DB
     DB -->|"claim due alerts: FOR UPDATE SKIP LOCKED"| ALR
     ALR -->|"signed POST or email"| HOOK[Slack, Discord, Teams, webhook or email]
+    JOBS --> DB
 ```
 
-The REST API and the scheduler run in the same NestJS process. The scheduler keeps no timer per monitor. Every 5 seconds it asks PostgreSQL which monitors are due and claims them. The schedule lives in the database, so it survives restarts, and several API replicas can run side by side.
+One codebase and one Docker image run in two roles, chosen by `APP_ROLE` ([ADR 0005](docs/adr/0005-api-and-worker-roles-in-one-image.md)). The `api` container serves the REST API; `worker` containers run the scheduler and every other background job, so a burst of slow checks never slows the API, and checking capacity scales on its own. A single process with `APP_ROLE=all` (the default) does both, which is how the free Render deployment runs.
+
+There is no queue and no timer per monitor. Each monitor's `next_check_at` is its place in the schedule, and every worker claims due monitors from PostgreSQL with `FOR UPDATE SKIP LOCKED` ([ADR 0001](docs/adr/0001-postgres-as-the-job-queue.md)), so the schedule survives restarts and workers divide the work without talking to each other. The reasoning behind the main design choices is in [docs/adr](docs/adr/README.md).
 
 ### Scaling out
 
-Run three API replicas behind the same nginx:
+Add checking capacity without touching the API:
 
 ```bash
-docker compose up -d --scale api=3
+docker compose up -d --scale worker=3
 ```
 
-Each replica runs its own scheduler, and PostgreSQL decides which replica checks which monitor. This query shows the shortest gap between two checks of the same monitor:
+Workers need no coordination of their own: PostgreSQL hands each due monitor to exactly one of them. This query shows the shortest gap between two checks of the same monitor:
 
 ```sql
 SELECT m.name, m.interval_seconds, min(gap) AS shortest_gap
@@ -131,12 +137,16 @@ SELECT m.name, m.interval_seconds, min(gap) AS shortest_gap
  GROUP BY m.name, m.interval_seconds;
 ```
 
-With three replicas, every shortest gap is at least the monitor's interval, so no monitor was checked twice. Every request through nginx still succeeds, and the demo data is seeded exactly once, because the seed runs under a PostgreSQL advisory lock.
+However many workers run, every gap stays within one 5-second tick of the monitor's interval, so no monitor is checked twice. The demo data is seeded exactly once, because the seed runs under a PostgreSQL advisory lock.
+
+**Benchmark.** On a laptop, one worker kept **20,000 monitors on a 60 s schedule (337 checks/s)**, with a median gap of 60.7 s and the API answering in 48 ms at p95. The benchmark also found two scheduler bugs, now fixed: a cap of 10 checks/s per worker, and 60-second monitors that actually ran every 65 seconds. Method, numbers and limits are in [docs/benchmark.md](docs/benchmark.md); run it yourself with [`bench/benchmark.sh`](bench/benchmark.sh).
 
 ### Engineering highlights
 
 | Decision | Why it matters |
 |---|---|
+| **Measured, not assumed** | A [benchmark script](bench/benchmark.sh) loads a running stack with 10,000–20,000 monitors and reports throughput, schedule accuracy and API latency. It found a 10 checks/s cap per worker and an interval drift that ran 60 s monitors every 65 s; both are fixed and covered by tests. [Results](docs/benchmark.md). |
+| **API and worker roles in one image** | `APP_ROLE` makes the same build serve the API, run the background jobs, or both. Checks scale with `--scale worker=N` and never compete with API requests, with no second codebase to keep in step. A worker answers only its health check, its own metrics and the demo endpoints. |
 | **Job claiming with `FOR UPDATE SKIP LOCKED`** | One SQL statement picks the due monitors and moves their `next_check_at` forward. Each replica skips rows that another replica has locked. The app can scale out without Redis or a queue, and no monitor is checked twice. An integration test runs eight concurrent claims over 200 due monitors and fails if any monitor is handed out twice. |
 | **Flap-resistant incident state machine** | Status changes are computed by a pure, unit-tested function. A monitor has to fail `failure_threshold` times in a row before it goes DOWN. |
 | **Invariants enforced by the database** | A unique partial index (`WHERE resolved_at IS NULL`) makes two open incidents for the same monitor impossible. Each check result, status change and incident is written in one transaction while the monitor row is locked; a test fires ten failing checks at once and expects exactly one incident. CHECK constraints reject out-of-range settings even if a code path skips validation. |
@@ -288,12 +298,12 @@ Indexes:
 
 ## Testing
 
-309 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
+320 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| Unit (`npm test`) | 190 | The incident and DEGRADED state machine; SLO error budgets, burn rates and alert levels; histogram percentiles; the overall status with maintenance; badge rendering and escaping; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord, Teams, plain webhooks and email, including SLO and slow-response alerts; webhook signatures (valid, tampered, expired); the outbox retry schedule; channel target validation and masking; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
-| Job claiming | 3 | Eight concurrent claimers over 200 due monitors never receive the same monitor. Paused and not-yet-due monitors are skipped. |
+| Unit (`npm test`) | 199 | The incident and DEGRADED state machine; SLO error budgets, burn rates and alert levels; histogram percentiles; the overall status with maintenance; badge rendering and escaping; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, backlog draining, slow-endpoint isolation and clean shutdown; the `APP_ROLE` switch and the worker's route filter; alert formats for Slack, Discord, Teams, plain webhooks and email, including SLO and slow-response alerts; webhook signatures (valid, tampered, expired); the outbox retry schedule; channel target validation and masking; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
+| Job claiming | 5 | Eight concurrent claimers over 200 due monitors never receive the same monitor. Paused and not-yet-due monitors are skipped. The next check is scheduled from the due time, and a monitor far behind skips ahead instead of catching up. |
 | Check recording | 9 | TCP and heartbeat monitors recorded end to end. Slow successful checks make a monitor DEGRADED without an incident or an alert. A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. One alert is queued when the incident opens and one when it resolves, slow and normal-again alerts reach only channels that asked for them, none are queued without a channel, and an unreachable receiver never affects the recorded check. |
 | Alert outbox | 8 | A rolled-back transaction leaves no alert. Delivery happens once, a 503 is retried with backoff and the same delivery ID, a 404 gives up at once and six 503s give up for good. Two dispatchers deliver 20 alerts exactly once each, an expired lease is retried, finished rows are purged, and deleting a channel removes its queue. |
 | Stats SQL | 17 | Exact uptime, average, p50, p95 and p99 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. 30- and 90-day stats from roll-ups match the raw numbers, and the status page gets exactly 90 UTC days per monitor. Services come back ordered by group, and the incident history pages by keyset without causes or private monitors. |
@@ -401,6 +411,7 @@ The dev servers and the full Docker stack can run at the same time: in Docker th
 | `DATABASE_URL` | `postgres://pulse:pulse@localhost:5433/pulseboard` | Used by the API in local development; Compose overrides it with the `db` host |
 | `PORT` | `3000` | API port. In Docker the API is not published on the host; it is reached through nginx at `/api` |
 | `DEMO_MODE` | `true` | Seeds demo monitors and enables the `/api/demo/*` endpoints |
+| `APP_ROLE` | `all` | `api` serves HTTP only, `worker` runs checks, alerts and the other background jobs, `all` does both. Compose runs one `api` and one `worker` |
 | `RATE_LIMIT_PER_MINUTE` | `600` | API requests allowed per client IP per minute; over it, 429. The health check is exempt |
 | `WEB_PORT` | `8080` | Host port for the Docker stack (nginx) |
 | `ADMIN_PASSWORD` | unset | When set, every change needs this password (via `/api/auth/login`); reads stay public. Unset means anyone can make changes |
@@ -426,18 +437,19 @@ The Blueprint turns on what a public instance needs: the admin password, `BLOCK_
 
 ## Troubleshooting
 
-**A monitor shows `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` in Docker but the site works in your browser.** Your network probably inspects TLS (Zscaler, Netskope and similar), so sites are re-signed by a company certificate that your computer trusts and the container does not. PulseBoard is right to refuse it. To trust that certificate inside the API container only:
+**A monitor shows `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` in Docker but the site works in your browser.** Your network probably inspects TLS (Zscaler, Netskope and similar), so sites are re-signed by a company certificate that your computer trusts and the container does not. PulseBoard is right to refuse it. To trust that certificate inside the containers that make checks:
 
 1. Export your company's root certificate as PEM to `certs/corporate-ca.pem`. On macOS: `security find-certificate -c "<certificate name>" -p /Library/Keychains/System.keychain > certs/corporate-ca.pem`.
 2. Create `docker-compose.override.yml` (Compose loads it automatically):
 
    ```yaml
    services:
-     api:
+     api: &trust-ca   # "Check now" runs here
        environment:
          NODE_EXTRA_CA_CERTS: /certs/corporate-ca.pem
        volumes:
          - ./certs:/certs:ro
+     worker: *trust-ca  # scheduled checks run here
    ```
 
 3. Run `docker compose up -d`. Both files are git-ignored, so they stay on your machine.
@@ -449,9 +461,10 @@ The Blueprint turns on what a public instance needs: the admin password, `BLOCK_
 ```
 PulseBoard/
 ├── .github/workflows/      CI: lint, tests, Docker build, smoke and browser tests
-├── docker-compose.yml      db, api and web, with health checks
+├── docker-compose.yml      db, api, worker and web, with health checks
 ├── render.yaml             free deployment on Render (with Neon for PostgreSQL)
-├── docs/                   screenshots
+├── bench/                  benchmark.sh: load a running stack with thousands of monitors
+├── docs/                   screenshots, benchmark results, adr/ (architecture decision records)
 ├── api/                    NestJS: REST API and check scheduler
 │   ├── Dockerfile          multi-stage, runs as a non-root user
 │   ├── src/
@@ -500,7 +513,7 @@ These choices were deliberate, to keep the first version small:
 - **Incident history pages by start time in milliseconds.** PostgreSQL keeps microseconds, so two incidents that started within the same millisecond could straddle a page boundary and one be skipped; an `(started_at, id)` cursor would close that.
 - **Heartbeat tokens cannot be rotated yet.** Deleting and recreating the monitor issues a new one.
 - **The target field is still called `url`** for every type, even `host:port` for TCP, so v1 clients keep working.
-- **Scheduler in the API process.** This is fine at this scale, and replicas already share the work safely. Claiming happens in SQL, so moving it to a separate worker is a deployment change, not a rewrite.
+- **"Check now" runs in the API process,** not on a worker. It is one check on demand, and routing it through the database to a worker would only add latency.
 
 **Roadmap:**
 - Live updates over SSE
