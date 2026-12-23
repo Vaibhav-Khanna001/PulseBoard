@@ -43,7 +43,7 @@ Small teams usually learn that their site is down from a customer. Hosted monito
 - **Seven check types:** HTTP status (GET or HEAD, expected status code), page contains text, JSON value at a path, TCP port, DNS record (A, AAAA, CNAME, MX, TXT, NS), TLS certificate expiry, and **heartbeat** for cron jobs, where the job calls PulseBoard and silence means DOWN. Each monitor has its own interval (10 s to 24 h) and timeout.
 - **Groups:** monitors are organised into named sections on the dashboard and the public status page.
 - **Automatic incidents:** a monitor goes DOWN only after N failures in a row, so a single blip does not raise an alarm. The incident closes by itself when the endpoint recovers.
-- **Alerts:** paste a Slack or Discord incoming webhook (or any URL that accepts JSON) into a monitor, and PulseBoard posts when an incident opens and resolves, and when its SLO starts or stops burning too fast. A **Send test alert** button checks the setup.
+- **Notification channels:** Slack, Discord, Microsoft Teams, any JSON webhook, or email (through Resend). Define a channel once, pick which events it gets (down and recovered, slow responses, SLO burn rate) and link it to any number of monitors. Alerts go through a transactional outbox, so none are lost to a crash or a receiver that is down, and plain webhooks are signed with HMAC-SHA256 so receivers can prove they came from PulseBoard. A **Send test** button checks each channel.
 - **Degraded, not just down:** give a monitor a latency threshold, and slow answers in a row turn it DEGRADED (no incident, but the status page says "Degraded performance").
 - **SLOs and error budgets:** set a target such as 99.9 % over 30 days and see how much of the error budget is left, how fast it is burning over 5 minutes to 6 hours, and get paged by multi-window burn-rate alerts, the method from Google's SRE workbook.
 - **Analytics:** uptime %, average, p50, p95 and p99 latency, and latency percentiles over the last hour, day, week, 30 days or 90 days.
@@ -85,7 +85,7 @@ docker compose up --build
 3. Open its detail page to see the latency chart, p95 and incident history.
 4. Open `/status` in another tab. That page is what your customers would see.
 5. Add your own site with **Add monitor**.
-6. Want alerts? Edit a monitor, paste a [Slack](https://api.slack.com/messaging/webhooks) or [Discord](https://support.discord.com/hc/en-us/articles/228383668) webhook URL, and click **Send test alert**.
+6. Want alerts? Open **Alerts**, add a [Slack](https://api.slack.com/messaging/webhooks), [Discord](https://support.discord.com/hc/en-us/articles/228383668) or Teams webhook and click **Send test**, then tick the channel in a monitor's form.
 
 Behind a company network and a monitor shows `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`? See [Troubleshooting](#troubleshooting).
 
@@ -99,15 +99,15 @@ flowchart LR
         API[REST controllers]
         SCH[Scheduler: tick every 5 s]
         CHK[Checker: fetch with timeout]
-        ALR[Alerts: sent after commit, retried]
+        ALR[Alert dispatcher: outbox, retries with backoff]
     end
     API --> DB[(PostgreSQL 16)]
     SCH -->|"claim due monitors: FOR UPDATE SKIP LOCKED"| DB
     SCH --> CHK
-    CHK -->|"GET / HEAD"| EXT[Monitored endpoints]
-    CHK -->|"check result, status, incident"| DB
-    CHK -->|"incident opened or resolved"| ALR
-    ALR -->|"POST JSON"| HOOK[Slack, Discord or any webhook]
+    CHK -->|"GET / HEAD / TCP / DNS / TLS"| EXT[Monitored endpoints]
+    CHK -->|"check result, status, incident and alert rows: one transaction"| DB
+    DB -->|"claim due alerts: FOR UPDATE SKIP LOCKED"| ALR
+    ALR -->|"signed POST or email"| HOOK[Slack, Discord, Teams, webhook or email]
 ```
 
 The REST API and the scheduler run in the same NestJS process. The scheduler keeps no timer per monitor. Every 5 seconds it asks PostgreSQL which monitors are due and claims them. The schedule lives in the database, so it survives restarts, and several API replicas can run side by side.
@@ -140,8 +140,9 @@ With three replicas, every shortest gap is at least the monitor's interval, so n
 | **Job claiming with `FOR UPDATE SKIP LOCKED`** | One SQL statement picks the due monitors and moves their `next_check_at` forward. Each replica skips rows that another replica has locked. The app can scale out without Redis or a queue, and no monitor is checked twice. An integration test runs eight concurrent claims over 200 due monitors and fails if any monitor is handed out twice. |
 | **Flap-resistant incident state machine** | Status changes are computed by a pure, unit-tested function. A monitor has to fail `failure_threshold` times in a row before it goes DOWN. |
 | **Invariants enforced by the database** | A unique partial index (`WHERE resolved_at IS NULL`) makes two open incidents for the same monitor impossible. Each check result, status change and incident is written in one transaction while the monitor row is locked; a test fires ten failing checks at once and expects exactly one incident. CHECK constraints reject out-of-range settings even if a code path skips validation. |
-| **Alerts sent only after commit** | An alert is queued only once the transaction that opened or resolved the incident has committed, so it never announces a change that was rolled back. Delivery runs in the background with a 5 s timeout and three attempts with backoff for network errors, 429 and 5xx; other 4xx answers fail fast. Shutdown waits for alerts still in flight. With several replicas, only the one that recorded the change sends the alert. |
-| **Write-only secrets** | Slack and Discord webhook URLs contain a token, so the API never returns them. Responses say only where alerts go (`alertChannel: "slack"`), and the edit form keeps the saved URL unless a new one is pasted. A test checks that the URL appears in no response. |
+| **Transactional outbox for alerts** | The check that opens an incident writes one `alert_outbox` row per subscribed channel in the same transaction, so an alert exists exactly when its change was committed: never for a rolled-back change, never lost to a crash. A dispatcher claims due rows with `FOR UPDATE SKIP LOCKED` and a 60 s lease, so any replica can deliver and a replica that dies mid-send is retried by another. Failures back off from 10 s to 30 min over 6 attempts; a 4xx other than 429 gives up at once. Delivery is at least once, and every attempt carries the same `x-pulseboard-delivery` ID so receivers can drop duplicates. An integration test runs two dispatchers over 20 alerts and requires each to arrive exactly once; `/api/metrics` exports the backlog and the age of the oldest alert. |
+| **Signed webhooks** | Each webhook channel gets its own secret, shown once when it is created. Requests carry `x-pulseboard-signature: t=<unix>,v1=<hex>`, an HMAC-SHA256 of `<t>.<body>`, the scheme Stripe uses. Receivers recompute it, compare in constant time and reject timestamps older than 5 minutes, which also stops replays. |
+| **Write-only secrets** | Channel targets (Slack and Discord URLs contain a token; email addresses are personal) and signing secrets are never returned by the API or written to logs. Lists show only a hint such as the host name or `o•••@example.com`. A test checks that neither appears in any response. |
 | **Check types behind one interface** | Every check type is a small probe class implementing one `Probe` interface (strategy pattern), and the checker picks one by the monitor's type. A probe never throws: every failure becomes a readable error such as `Certificate expires in 10 days (under 14)` or `status.indicator is "minor", expected "none"`. Type-specific settings are validated against the monitor as it will be after the change, so a PATCH cannot leave a TCP monitor with an HTTP URL. Response bodies are read up to 1 MB at most. |
 | **Heartbeats for jobs that run on their own** | A heartbeat monitor gets a random 192-bit token. The job calls `/api/heartbeat/:token`; if no ping arrives within the interval plus a 30 s grace period, the monitor goes DOWN. The token is a secret: it never appears in monitor responses and only an admin can read it. |
 | **No locks held during network calls** | The HTTP check runs first. The short transaction that records it starts only after the check finishes, so a slow endpoint never holds a database lock. |
@@ -183,6 +184,8 @@ erDiagram
     MONITORS ||--o{ CHECK_ROLLUPS_HOURLY : "summarised in"
     INCIDENTS ||--o{ INCIDENT_UPDATES : "has"
     MAINTENANCE_WINDOWS }o--o{ MONITORS : covers
+    NOTIFICATION_CHANNELS }o--o{ MONITORS : "alerts for"
+    NOTIFICATION_CHANNELS ||--o{ ALERT_OUTBOX : delivers
     MONITORS {
         uuid id PK
         varchar name
@@ -203,7 +206,6 @@ erDiagram
         timestamptz next_check_at
         timestamptz last_checked_at
         int last_response_time_ms
-        text webhook_url
         varchar type
         varchar group_name
         varchar keyword
@@ -245,6 +247,25 @@ erDiagram
         timestamptz starts_at
         timestamptz ends_at
     }
+    NOTIFICATION_CHANNELS {
+        uuid id PK
+        varchar name
+        varchar type
+        text target
+        varchar signing_secret
+        text_array events
+    }
+    ALERT_OUTBOX {
+        bigint id PK
+        uuid channel_id FK
+        jsonb event
+        int attempts
+        timestamptz next_attempt_at
+        timestamptz delivered_at
+        timestamptz failed_at
+        int status_code
+        text last_error
+    }
     CHECK_ROLLUPS_HOURLY {
         uuid monitor_id PK
         timestamptz hour PK
@@ -263,25 +284,27 @@ Indexes:
 - `UNIQUE incidents (monitor_id) WHERE resolved_at IS NULL` allows at most one open incident per monitor.
 - `incidents (started_at)` serves the public incident history's keyset pages, and `incident_updates (incident_id, created_at)` each incident's timeline.
 - Maintenance windows link to monitors through the join table `maintenance_window_monitors`; a CHECK keeps `ends_at` after `starts_at`.
+- Channels link to monitors through `monitor_channels`. The partial index `alert_outbox (next_attempt_at) WHERE delivered_at IS NULL AND failed_at IS NULL` keeps the dispatcher's query small however much history piles up; finished rows are purged after 7 days.
 
 ## Testing
 
-284 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
+309 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| Unit (`npm test`) | 176 | The incident and DEGRADED state machine; SLO error budgets, burn rates and alert levels; histogram percentiles; the overall status with maintenance; badge rendering and escaping; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord and plain webhooks, including SLO alerts; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
+| Unit (`npm test`) | 190 | The incident and DEGRADED state machine; SLO error budgets, burn rates and alert levels; histogram percentiles; the overall status with maintenance; badge rendering and escaping; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, slow-endpoint isolation and clean shutdown; alert formats for Slack, Discord, Teams, plain webhooks and email, including SLO and slow-response alerts; webhook signatures (valid, tampered, expired); the outbox retry schedule; channel target validation and masking; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
 | Job claiming | 3 | Eight concurrent claimers over 200 due monitors never receive the same monitor. Paused and not-yet-due monitors are skipped. |
-| Check recording | 9 | TCP and heartbeat monitors recorded end to end. Slow successful checks make a monitor DEGRADED without an incident or an alert. A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. One alert is sent when the incident opens and one when it resolves, none without a webhook, and an unreachable webhook never affects the recorded check. |
+| Check recording | 9 | TCP and heartbeat monitors recorded end to end. Slow successful checks make a monitor DEGRADED without an incident or an alert. A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. One alert is queued when the incident opens and one when it resolves, slow and normal-again alerts reach only channels that asked for them, none are queued without a channel, and an unreachable receiver never affects the recorded check. |
+| Alert outbox | 8 | A rolled-back transaction leaves no alert. Delivery happens once, a 503 is retried with backoff and the same delivery ID, a 404 gives up at once and six 503s give up for good. Two dispatchers deliver 20 alerts exactly once each, an expired lease is retried, finished rows are purged, and deleting a channel removes its queue. |
 | Stats SQL | 17 | Exact uptime, average, p50, p95 and p99 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. 30- and 90-day stats from roll-ups match the raw numbers, and the status page gets exactly 90 UTC days per monitor. Services come back ordered by group, and the incident history pages by keyset without causes or private monitors. |
 | Maintenance windows | 8 | A window stops checks and sets MAINTENANCE, a monitor with an open incident returns as DOWN, scheduled windows and paused monitors are left alone, the list exposes only monitor names, bad dates and unknown monitors are refused, and the status page shows only public monitors' windows. |
 | Admin auth | 6 | With a password set, reads stay public, changes without a valid token get 401, and a token from login allows create, update and delete. A heartbeat's token needs an admin to read, while the ping itself needs none. |
 | Demo seed | 1 | The catalog is added to an older database by name, without duplicating or touching existing monitors, and exactly one upcoming maintenance window is kept. |
 | SLOs | 6 | Known histories give the exact error budget, burn rate per window and alert level (page, ticket or none). The alert job pages once, sends the all-clear when the burn stops, and clears the level when the SLO is removed. |
 | Roll-ups and retention | 4 | Hourly sums and histograms are exact, a second run changes nothing, raw checks survive until their hour is rolled up and then go after 7 days, and roll-ups go after 100 days. |
-| HTTP end to end | 32 | The whole app over HTTP: embeddable SVG badges for public monitors only, health, request IDs, creating each check type and rejecting bad settings per type, heartbeat pings, incident updates and maintenance windows over HTTP, validation messages, 400 and 404 handling, pause and resume, "check now", webhook URLs never returned, test alerts, the status page never leaking URLs, cascade delete, Prometheus metrics without names or URLs, and the OpenAPI document. |
+| HTTP end to end | 34 | The whole app over HTTP: embeddable SVG badges for public monitors only, health, request IDs, creating each check type and rejecting bad settings per type, heartbeat pings, incident updates and maintenance windows over HTTP, validation messages, 400 and 404 handling, pause and resume, "check now", notification channels (targets and signing secrets never returned, the secret shown once, test alerts, email refused without an API key), the status page never leaking URLs, cascade delete, Prometheus metrics without names or URLs, and the OpenAPI document. |
 | Rate limits and headers | 3 | A client over the limit gets 429 while other clients are unaffected, the health check is never limited, and security headers are sent. |
-| Browser (Playwright) | 19 | In Chromium at desktop and phone sizes, against the Docker stack: the read-only dashboard, detail page and chart, the error budget card and the p50/p95/p99 lines, the 90-day range and a badge that loads, the status page's privacy and its 90 daily segments, a wrong password, an admin creating, opening and deleting a monitor, a heartbeat monitor that turns UP when its ping URL is called, status-page groups and incident history, scheduling and cancelling maintenance, and an incident update that visitors see. |
+| Browser (Playwright) | 20 | In Chromium at desktop and phone sizes, against the Docker stack: the read-only dashboard, detail page and chart, the error budget card and the p50/p95/p99 lines, the 90-day range and a badge that loads, the status page's privacy and its 90 daily segments, a wrong password, an admin creating, opening and deleting a monitor, a heartbeat monitor that turns UP when its ping URL is called, status-page groups and incident history, scheduling and cancelling maintenance, an incident update that visitors see, and a webhook channel created (secret shown once), tested, linked to a monitor and removed. |
 
 ```bash
 docker compose up -d db                   # PostgreSQL on localhost:5433
@@ -307,7 +330,6 @@ All routes are under `/api`. Full interactive docs are at `/api/docs`, and the O
 | PATCH | `/monitors/:id` | Update a monitor; `isActive` pauses or resumes it |
 | DELETE | `/monitors/:id` | Delete a monitor with its history |
 | POST | `/monitors/:id/check` | Run a check now |
-| POST | `/monitors/:id/alerts/test` | Send a test alert to the monitor's webhook and report the delivery |
 | GET | `/monitors/:id/heartbeat` | A heartbeat monitor's ping path (admin only) |
 | GET or POST | `/heartbeat/:token` | Ping from a job: records a heartbeat, no login needed |
 | GET | `/monitors/:id/stats?range=1h\|24h\|7d\|30d\|90d` | Uptime %, average, p50, p95 and p99 latency, time series |
@@ -316,6 +338,10 @@ All routes are under `/api`. Full interactive docs are at `/api/docs`, and the O
 | GET | `/monitors/:id/incidents` | Incident history with durations and update timelines |
 | POST | `/incidents/:id/updates` | Post a public update (`INVESTIGATING`, `IDENTIFIED`, `MONITORING` or `RESOLVED`) |
 | DELETE | `/incidents/:id/updates/:updateId` | Delete an update |
+| GET | `/channels` | Notification channels with a target hint and how many monitors use each (admin only) |
+| POST | `/channels` | Add a channel: `slack`, `discord`, `teams`, `webhook` or `email`, and which events it gets |
+| DELETE | `/channels/:id` | Delete a channel and its pending alerts |
+| POST | `/channels/:id/test` | Send a test alert through a channel and report the delivery |
 | GET | `/maintenance` | Current, upcoming and recently ended maintenance windows |
 | POST | `/maintenance` | Schedule a window for one or more monitors (up to 30 days) |
 | DELETE | `/maintenance/:id` | End, cancel or delete a window |
@@ -327,15 +353,32 @@ All routes are under `/api`. Full interactive docs are at `/api/docs`, and the O
 Example:
 
 ```bash
+curl -X POST http://localhost:8080/api/channels \
+  -H 'content-type: application/json' \
+  -d '{"name":"#oncall","type":"slack","target":"https://hooks.slack.com/services/...",
+       "events":["incident","slo"]}'
+# → { "id": "<channel id>", ... }
+
 curl -X POST http://localhost:8080/api/monitors \
   -H 'content-type: application/json' \
   -d '{"name":"My API","url":"https://example.com/health","intervalSeconds":30,
-       "webhookUrl":"https://hooks.slack.com/services/..."}'
+       "channelIds":["<channel id>"]}'
 ```
 
 When `ADMIN_PASSWORD` is set, every request that changes data needs `Authorization: Bearer <token>` from `POST /api/auth/login`.
 
-`webhookUrl` is optional and write-only: responses show `alertChannel` (`slack`, `discord`, `webhook` or `null`) instead. Send `null` to turn alerts off.
+`target` is write-only. A `webhook` channel's response includes `signingSecret` once; verify deliveries like this:
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto'
+
+function isFromPulseBoard(secret, rawBody, header) {
+  const [, t, v1] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(header ?? '') ?? []
+  if (!t || Math.abs(Date.now() / 1000 - Number(t)) > 300) return false
+  const expected = createHmac('sha256', secret).update(`${t}.${rawBody}`).digest()
+  return timingSafeEqual(expected, Buffer.from(v1, 'hex'))
+}
+```
 
 ## Local development
 
@@ -363,6 +406,8 @@ The dev servers and the full Docker stack can run at the same time: in Docker th
 | `ADMIN_PASSWORD` | unset | When set, every change needs this password (via `/api/auth/login`); reads stay public. Unset means anyone can make changes |
 | `BLOCK_PRIVATE_URLS` | `false` | `true` refuses monitor and webhook URLs that resolve to private, loopback or link-local addresses. Turn it on for any public deployment |
 | `PUBLIC_URL` | unset | Where PulseBoard is served, e.g. `https://status.example.com`. Alerts then link to the monitor's page |
+| `RESEND_API_KEY` | unset | Turns on email channels, sent through [Resend](https://resend.com) |
+| `ALERT_EMAIL_FROM` | `PulseBoard <onboarding@resend.dev>` | Sender for alert emails. Resend's test sender delivers only to your own Resend account's address; use a verified domain to email anyone |
 
 ## Deploying
 
@@ -418,7 +463,8 @@ PulseBoard/
 │   │   ├── monitors/       entity, DTOs, CRUD, job claiming
 │   │   ├── checks/         checker, scheduler, incident state machine, SSRF guard, retention
 │   │   │   └── probes/     one class per check type: HTTP, TCP, DNS, TLS, heartbeat
-│   │   ├── alerts/         webhook formats (Slack, Discord, JSON) and delivery
+│   │   ├── alerts/         message formats, signed delivery, transactional outbox and dispatcher
+│   │   ├── channels/       notification channels and their test endpoint
 │   │   ├── incidents/      incidents and their public updates
 │   │   ├── maintenance/    maintenance windows and the status sync job
 │   │   ├── stats/          SQL analytics, hourly roll-ups, status page and badges
@@ -432,7 +478,7 @@ PulseBoard/
     └── src/
         ├── api/            typed client and TanStack Query hooks
         ├── components/     StatusBadge, UptimeBar, LatencyChart, ...
-        └── pages/          Dashboard, MonitorDetail, Maintenance, Status, StatusHistory
+        └── pages/          Dashboard, MonitorDetail, Maintenance, Channels, Status, StatusHistory
 ```
 
 ## Trade-offs and next steps
@@ -447,7 +493,8 @@ These choices were deliberate, to keep the first version small:
 - **Long-range percentiles are estimates.** They are interpolated from 24 histogram buckets: within 1–2 % once a window holds a hundred or more checks, but about 10 % off with only a dozen, when p95 rests on one or two samples. p99 needs even more samples to settle.
 - **Status page days are UTC days** and lag the live status by up to 10 minutes, the roll-up interval. The banner and each service's status are live.
 - **The SSRF guard checks addresses before connecting.** A DNS server that answers differently a moment later (DNS rebinding) could get past it; pinning the checked address in the HTTP client would close that gap. Off by default, because self-hosters often monitor services on their own network.
-- **Alerts are delivered in-process.** Retries cover transient failures, but an alert still in flight when the process crashes is lost. A transactional outbox table would make delivery durable.
+- **Alerts are at least once, not exactly once.** A replica that dies after the receiver answered but before marking the row delivered sends it again when the lease expires. The stable `x-pulseboard-delivery` ID lets receivers drop the duplicate.
+- **Channels can be added and deleted, not edited,** and a signing secret cannot be rotated in place: delete the channel and add it again.
 - **DNS checks skip the private-address rule.** They make no connection to the answer, so there is nothing to protect; the record itself is only compared.
 - **Maintenance status follows within 15 s.** Checks stop exactly at a window's start, because the scheduler's query excludes it; the MAINTENANCE badge comes from a sync job that runs every 15 s. Deleting a window removes it from history too.
 - **Incident history pages by start time in milliseconds.** PostgreSQL keeps microseconds, so two incidents that started within the same millisecond could straddle a page boundary and one be skipped; an `(started_at, id)` cursor would close that.
@@ -456,7 +503,6 @@ These choices were deliberate, to keep the first version small:
 - **Scheduler in the API process.** This is fine at this scale, and replicas already share the work safely. Claiming happens in SQL, so moving it to a separate worker is a deployment change, not a rewrite.
 
 **Roadmap:**
-- Durable alert delivery (outbox)
 - Live updates over SSE
 - Per-user accounts and roles
 
