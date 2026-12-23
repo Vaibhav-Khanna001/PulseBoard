@@ -134,3 +134,43 @@ test('admin posts an incident update that visitors see, then deletes it', async 
     await page.request.delete(`/api/monitors/${id}`, { headers })
   }
 })
+
+test('admin adds a webhook channel, links it to a monitor and removes both', async ({ page }) => {
+  const channel = `e2e hook ${Date.now()}`
+  const monitor = `e2e alerts ${Date.now()}`
+  await page.goto('/channels')
+  await logIn(page, password!)
+  await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Add channel' }).click()
+  await page.getByLabel('Name').fill(channel)
+  await page.getByLabel('Type').selectOption('webhook')
+  await page.getByLabel('Webhook URL').fill('http://localhost:3000/api/health')
+  await page.getByRole('button', { name: 'Add channel' }).click()
+
+  const secret = page.locator('[data-signing-secret]')
+  await expect(secret).toHaveText(/^whsec_[0-9a-f]{64}$/)
+  await page.getByRole('button', { name: 'Done' }).click()
+  await expect(secret).toHaveCount(0)
+
+  const row = page.locator(`[data-channel="${channel}"]`)
+  await row.getByRole('button', { name: 'Send test' }).click()
+  // The receiver here rejects POSTs; the point is the round trip, not the outcome.
+  await expect(row.getByRole('status')).toHaveText(/Test alert (delivered|failed after)/)
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Add monitor' }).click()
+  await page.getByLabel('Name').fill(monitor)
+  await page.getByLabel('URL').fill('https://example.com')
+  await page.getByRole('checkbox', { name: new RegExp(channel) }).check()
+  await page.getByRole('button', { name: 'Create monitor' }).click()
+  await page.getByRole('link', { name: new RegExp(monitor) }).click()
+  await expect(page.getByText(`alerts to ${channel}`)).toBeVisible()
+
+  page.on('dialog', (dialog) => dialog.accept())
+  await page.getByRole('button', { name: 'Delete' }).click()
+  await expect(page.getByRole('heading', { name: 'Monitors' })).toBeVisible()
+  await page.goto('/channels')
+  await page.locator(`[data-channel="${channel}"]`).getByRole('button', { name: 'Delete' }).click()
+  await expect(page.locator(`[data-channel="${channel}"]`)).toHaveCount(0)
+})
