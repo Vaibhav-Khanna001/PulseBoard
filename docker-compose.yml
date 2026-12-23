@@ -22,7 +22,9 @@ services:
   api:
     build: ./api
     restart: unless-stopped
-    environment:
+    environment: &api-env
+      # The REST API only; the worker service below runs checks, alerts and other jobs.
+      APP_ROLE: api
       DATABASE_URL: postgres://${POSTGRES_USER:-pulse}:${POSTGRES_PASSWORD:-pulse}@db:5432/${POSTGRES_DB:-pulseboard}
       PORT: 3000
       DEMO_MODE: ${DEMO_MODE:-true}
@@ -40,6 +42,28 @@ services:
       - "3000"
     depends_on:
       db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+  # Same image, background jobs only: the scheduler, alert dispatcher, roll-ups,
+  # retention and maintenance sync. Scale checks with `--scale worker=3`; replicas
+  # share the work through SKIP LOCKED claims in PostgreSQL.
+  worker:
+    build: ./api   # the same image as api (the second build is all cache hits)
+    restart: unless-stopped
+    environment:
+      <<: *api-env
+      APP_ROLE: worker
+    expose:
+      - "3000"
+    depends_on:
+      # The api runs the migrations at start-up; the worker waits for them.
+      api:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health > /dev/null || exit 1"]
