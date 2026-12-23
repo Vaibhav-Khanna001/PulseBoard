@@ -13,6 +13,7 @@ import { EmptyState, ErrorPanel, Skeleton } from '../components/QueryState.tsx'
 import { StatusDot } from '../components/StatusBadge.tsx'
 import { CHANNEL_LABELS } from '../lib/format.ts'
 import { dangerButton, inputClass, primaryButton, secondaryButton } from '../lib/styles.ts'
+import { toast } from '../lib/toast.ts'
 
 const EVENT_LABELS: Record<AlertEventGroup, string> = {
   incident: 'Down and recovered',
@@ -121,7 +122,7 @@ function ChannelItem({ channel: c }: { channel: Channel }) {
             className={dangerButton}
             disabled={remove.isPending}
             onClick={() => {
-              if (confirm(`Delete "${c.name}"? Its monitors stop sending alerts there.`)) remove.mutate(c.id)
+              if (confirm(`Delete "${c.name}"? Its monitors stop sending alerts there.`)) remove.mutate(c.id, { onSuccess: () => toast({ title: `Deleted ${c.name}` }) })
             }}
           >
             Delete

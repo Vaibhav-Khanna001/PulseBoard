@@ -9,6 +9,7 @@ import {
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { setToken, useToken } from './auth.ts'
 import { api, ApiError } from './client.ts'
+import { refreshInterval } from './live.ts'
 import type {
   AlertDelivery,
   AuthInfo,
@@ -34,8 +35,7 @@ import type {
   StatusPage,
 } from './types.ts'
 
-/** How often live views poll. The scheduler checks every 5 s at most. */
-export const REFRESH_MS = 10_000
+export { REFRESH_MS } from './live.ts'
 
 // Every monitor key starts with 'monitors', so invalidating ['monitors']
 // refreshes the list and every open detail view in one call.
@@ -57,7 +57,7 @@ export function useMonitors() {
   return useQuery({
     queryKey: queryKeys.monitors,
     queryFn: () => api<MonitorListItem[]>('/monitors'),
-    refetchInterval: REFRESH_MS,
+    refetchInterval: refreshInterval,
   })
 }
 
@@ -65,7 +65,7 @@ export function useMonitor(id: string) {
   return useQuery({
     queryKey: queryKeys.monitor(id),
     queryFn: () => api<Monitor>(`/monitors/${id}`),
-    refetchInterval: REFRESH_MS,
+    refetchInterval: refreshInterval,
   })
 }
 
@@ -73,7 +73,7 @@ export function useStats(id: string, range: StatsRange) {
   return useQuery({
     queryKey: queryKeys.stats(id, range),
     queryFn: () => api<MonitorStats>(`/monitors/${id}/stats?range=${range}`),
-    refetchInterval: REFRESH_MS,
+    refetchInterval: refreshInterval,
     // Keep the previous range on screen while the next one loads.
     placeholderData: keepPreviousData,
   })
@@ -84,7 +84,7 @@ export function useSlo(id: string) {
   return useQuery({
     queryKey: queryKeys.slo(id),
     queryFn: () => api<Slo>(`/monitors/${id}/slo`),
-    refetchInterval: REFRESH_MS,
+    refetchInterval: refreshInterval,
   })
 }
 
@@ -92,7 +92,7 @@ export function useChecks(id: string, limit = 20) {
   return useQuery({
     queryKey: queryKeys.checks(id),
     queryFn: () => api<CheckResult[]>(`/monitors/${id}/checks?limit=${limit}`),
-    refetchInterval: REFRESH_MS,
+    refetchInterval: refreshInterval,
   })
 }
 
@@ -100,7 +100,7 @@ export function useIncidents(id: string) {
   return useQuery({
     queryKey: queryKeys.incidents(id),
     queryFn: () => api<Incident[]>(`/monitors/${id}/incidents`),
-    refetchInterval: REFRESH_MS,
+    refetchInterval: refreshInterval,
   })
 }
 
@@ -114,7 +114,7 @@ export function useIncidentHistory(pageSize = 25) {
       ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextBefore,
-    refetchInterval: REFRESH_MS,
+    refetchInterval: refreshInterval,
   })
 }
 
@@ -140,7 +140,7 @@ export function useMaintenance() {
   return useQuery({
     queryKey: queryKeys.maintenance,
     queryFn: () => api<MaintenanceWindow[]>('/maintenance'),
-    refetchInterval: REFRESH_MS,
+    refetchInterval: refreshInterval,
   })
 }
 
@@ -165,7 +165,7 @@ export function useStatus() {
   return useQuery({
     queryKey: queryKeys.status,
     queryFn: () => api<StatusPage>('/status'),
-    refetchInterval: REFRESH_MS,
+    refetchInterval: refreshInterval,
   })
 }
 

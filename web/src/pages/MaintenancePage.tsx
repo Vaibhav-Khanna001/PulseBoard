@@ -5,6 +5,7 @@ import type { MaintenanceWindow } from '../api/types.ts'
 import { EmptyState, ErrorPanel, Skeleton } from '../components/QueryState.tsx'
 import { formatDateTime } from '../lib/format.ts'
 import { dangerButton, inputClass, primaryButton, secondaryButton } from '../lib/styles.ts'
+import { toast } from '../lib/toast.ts'
 import { useNow } from '../lib/useNow.ts'
 
 /** `<input type="datetime-local">` wants local time without a zone. */
@@ -100,7 +101,7 @@ function WindowItem({
           className={active ? dangerButton : secondaryButton}
           disabled={remove.isPending}
           onClick={() => {
-            if (confirm(`${label}: "${w.title}"?`)) remove.mutate(w.id)
+            if (confirm(`${label}: "${w.title}"?`)) remove.mutate(w.id, { onSuccess: () => toast({ title: `${active ? 'Ended' : ended ? 'Deleted' : 'Cancelled'} ${w.title}` }) })
           }}
         >
           {label}
@@ -128,7 +129,12 @@ function MaintenanceForm({ onDone }: { onDone: () => void }) {
         const iso = (local: string) => (local ? new Date(local).toISOString() : '')
         create.mutate(
           { title, startsAt: iso(startsAt), endsAt: iso(endsAt), monitorIds: selected },
-          { onSuccess: onDone },
+          {
+            onSuccess: () => {
+              toast({ title: `Scheduled ${title}` })
+              onDone()
+            },
+          },
         )
       }}
     >

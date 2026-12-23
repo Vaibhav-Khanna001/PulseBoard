@@ -42,6 +42,7 @@ import {
 } from '../lib/format.ts'
 import { UPDATE_LABEL } from '../lib/status.ts'
 import { dangerButton, inputClass, primaryButton, secondaryButton } from '../lib/styles.ts'
+import { toast } from '../lib/toast.ts'
 import { useNow } from '../lib/useNow.ts'
 import { NotFoundPage } from './NotFoundPage.tsx'
 
@@ -166,7 +167,12 @@ function Header({ monitor, now }: { monitor: Monitor; now: number }) {
 
   const onDelete = () => {
     const ok = window.confirm(`Delete "${monitor.name}"? Its check history and incidents are deleted too.`)
-    if (ok) remove.mutate(monitor.id, { onSuccess: () => void navigate('/', { replace: true }) })
+    if (ok) remove.mutate(monitor.id, {
+        onSuccess: () => {
+          toast({ title: `Deleted ${monitor.name}` })
+          void navigate('/', { replace: true })
+        },
+      })
   }
 
   const actionError = checkNow.error ?? update.error ?? remove.error

@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
+import { useLiveEvents } from '../api/live.ts'
 import { Logo } from './Logo.tsx'
 
 /** Header and footer shared by the public pages: no operator navigation, so they can be shared as-is. */
 export function StatusShell({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+  useLiveEvents()
   return (
     <div className="min-h-screen">
       <title>{title}</title>
@@ -17,7 +19,7 @@ export function StatusShell({ title, aside, children }: { title: string; aside?:
         </header>
         <main className="mt-8 space-y-6">{children}</main>
         <footer className="mt-10 text-center text-xs text-ink-muted">
-          Powered by PulseBoard · checks run continuously; this page refreshes on its own
+          Powered by PulseBoard · checks run continuously; this page updates live
         </footer>
       </div>
     </div>

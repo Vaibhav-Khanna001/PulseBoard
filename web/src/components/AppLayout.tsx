@@ -1,7 +1,10 @@
 import { Link, NavLink, Outlet } from 'react-router'
 import { REFRESH_MS, useApiReachable } from '../api/hooks.ts'
+import { statusToast, useLiveEvents, useLiveMode } from '../api/live.ts'
 import { AdminMenu } from './AdminMenu.tsx'
 import { Logo } from './Logo.tsx'
+import { toast } from '../lib/toast.ts'
+import { Toaster } from './Toaster.tsx'
 import { WakeUpNotice } from './WakeUpNotice.tsx'
 
 const navLink = ({ isActive }: { isActive: boolean }) =>
@@ -10,6 +13,11 @@ const navLink = ({ isActive }: { isActive: boolean }) =>
 /** Shell for the operator views. The public status page deliberately has none of this. */
 export function AppLayout() {
   const reachable = useApiReachable()
+  const live = useLiveMode() === 'live'
+  useLiveEvents((e) => {
+    const title = statusToast(e)
+    if (title) toast({ title, status: e.status, href: `/monitors/${e.monitorId}` })
+  })
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-10 border-b border-black/10 bg-surface/90 backdrop-blur">
@@ -38,7 +46,7 @@ export function AppLayout() {
           <div className="ml-auto flex items-center gap-4">
             <p className="hidden items-center gap-2 text-xs text-ink-muted sm:flex" role="status">
               <span className={`size-1.5 rounded-full ${reachable ? 'bg-up' : 'animate-pulse bg-down'}`} aria-hidden="true" />
-              {reachable ? `Live, refreshes every ${REFRESH_MS / 1000}s` : 'Reconnecting to the API…'}
+              {!reachable ? 'Reconnecting to the API…' : live ? 'Live' : `Refreshes every ${REFRESH_MS / 1000}s`}
             </p>
             <AdminMenu />
           </div>
@@ -48,6 +56,7 @@ export function AppLayout() {
         <WakeUpNotice />
         <Outlet />
       </main>
+      <Toaster />
     </div>
   )
 }

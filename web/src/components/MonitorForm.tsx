@@ -14,6 +14,7 @@ import {
 } from '../api/types.ts'
 import { CHANNEL_LABELS } from '../lib/format.ts'
 import { inputClass, primaryButton, secondaryButton } from '../lib/styles.ts'
+import { toast } from '../lib/toast.ts'
 
 /** Label in the type picker, and how the target field is asked for. */
 const TYPE_INFO: Record<MonitorType, { label: string; target?: { label: string; placeholder: string } }> = {
@@ -157,6 +158,7 @@ export function MonitorForm({
     e.preventDefault()
     mutation.mutate(toInput(values), {
       onSuccess: (saved) => {
+        toast({ title: monitor ? `Saved ${saved.name}` : `Added ${saved.name}` })
         onSaved?.(saved)
         onClose()
       },
