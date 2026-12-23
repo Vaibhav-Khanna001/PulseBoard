@@ -32,6 +32,7 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-}
       # Public deployments: an admin password for changes, and the SSRF guard.
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       BLOCK_PRIVATE_URLS: ${BLOCK_PRIVATE_URLS:-false}
       # Optional: email alert channels through Resend.
       RESEND_API_KEY: ${RESEND_API_KEY:-}
