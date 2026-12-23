@@ -57,6 +57,14 @@ export function demoCatalog(self: string): DemoMonitor[] {
       isPublic: false,
     },
 
+    // Real deployments the owner's portfolio reports on (it reads only this group).
+    {
+      name: 'QueueZero',
+      groupName: 'Live demos',
+      url: 'https://queuezero-web.onrender.com',
+      intervalSeconds: 600,
+    },
+
     // Real developer services
     {
       name: 'GitHub',

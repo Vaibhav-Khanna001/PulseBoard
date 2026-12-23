@@ -23,6 +23,16 @@ describe('demo catalog', () => {
     expect(new Set(catalog.map((m) => m.type ?? 'HTTP'))).toEqual(new Set(MONITOR_TYPES));
     expect(catalog.length).toBeGreaterThanOrEqual(20);
   });
+
+  it('lists the real live demos, public and checked at a polite interval', () => {
+    const live = catalog.filter((m) => m.groupName === 'Live demos');
+    expect(live.map((m) => m.name)).toEqual(['QueueZero']);
+    for (const m of live) {
+      expect(m.isPublic ?? true).toBe(true);
+      expect(m.intervalSeconds).toBeGreaterThanOrEqual(600);
+      expect(m.url).toBe('https://queuezero-web.onrender.com');
+    }
+  });
 });
 
 describe('demo heartbeat job', () => {
