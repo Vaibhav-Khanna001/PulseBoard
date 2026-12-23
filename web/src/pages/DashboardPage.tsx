@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router'
 import { useCanEdit, useMonitors } from '../api/hooks.ts'
-import type { MonitorListItem, MonitorStatus } from '../api/types.ts'
+import { MONITOR_STATUSES, MONITOR_TYPES, type MonitorListItem, type MonitorStatus } from '../api/types.ts'
 import { MonitorCard } from '../components/MonitorCard.tsx'
 import { MonitorForm } from '../components/MonitorForm.tsx'
 import { EmptyState, ErrorPanel, Skeleton } from '../components/QueryState.tsx'
 import { StatTile } from '../components/StatTile.tsx'
 import { StatusDot } from '../components/StatusBadge.tsx'
-import { primaryButton } from '../lib/styles.ts'
+import { STATUS_LABEL } from '../lib/status.ts'
+import { primaryButton, secondaryButton } from '../lib/styles.ts'
 import { useNow } from '../lib/useNow.ts'
 
 export function DashboardPage() {
@@ -14,6 +16,19 @@ export function DashboardPage() {
   const now = useNow()
   const [adding, setAdding] = useState(false)
   const canEdit = useCanEdit()
+  const [params, setParams] = useSearchParams()
+  const filters = { q: params.get('q') ?? '', status: params.get('status') ?? '', type: params.get('type') ?? '' }
+  const setFilter = (key: keyof typeof filters, value: string) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (value) next.set(key, value)
+        else next.delete(key)
+        return next
+      },
+      { replace: true },
+    )
+  const shown = monitors.data ? filterMonitors(monitors.data, filters) : []
   const addButton = canEdit && (
     <button type="button" onClick={() => setAdding(true)} className={primaryButton}>
       Add monitor
@@ -40,7 +55,15 @@ export function DashboardPage() {
             <ErrorPanel title="Showing the last data received" error={monitors.error} />
           )}
           <Summary monitors={monitors.data} />
-          {groupMonitors(monitors.data).map(([group, items]) => (
+          <Filters values={filters} onChange={setFilter} shown={shown.length} total={monitors.data.length} />
+          {shown.length === 0 && (
+            <EmptyState title="No monitors match these filters">
+              <button type="button" className={`${secondaryButton} mt-4`} onClick={() => setParams({}, { replace: true })}>
+                Clear filters
+              </button>
+            </EmptyState>
+          )}
+          {groupMonitors(shown).map(([group, items]) => (
             <section key={group ?? ''} aria-label={group ?? 'Monitors'} className="space-y-3">
               {group !== null && (
                 <h2 className="text-sm font-medium text-ink-muted">
@@ -57,6 +80,69 @@ export function DashboardPage() {
         </>
       )}
     </div>
+  )
+}
+
+type FilterValues = { q: string; status: string; type: string }
+
+/** Text matches name, target or group, case-insensitively; empty filters match everything. */
+function filterMonitors(monitors: MonitorListItem[], { q, status, type }: FilterValues): MonitorListItem[] {
+  const needle = q.trim().toLowerCase()
+  return monitors.filter(
+    (m) =>
+      (!status || m.status === status) &&
+      (!type || m.type === type) &&
+      (!needle || [m.name, m.url, m.groupName ?? ''].some((s) => s.toLowerCase().includes(needle))),
+  )
+}
+
+// inputClass without its form-field layout (mt-1 block w-full), for an inline row
+const filterInput =
+  'rounded-lg border border-black/15 bg-surface px-3 py-2 text-sm placeholder:text-ink-muted/60 focus:border-ink focus:outline-none'
+
+function Filters({
+  values,
+  onChange,
+  shown,
+  total,
+}: {
+  values: FilterValues
+  onChange: (key: keyof FilterValues, value: string) => void
+  shown: number
+  total: number
+}) {
+  return (
+    <search aria-label="Filter monitors" className="flex flex-wrap items-center gap-3">
+      <input
+        type="search"
+        aria-label="Search monitors"
+        placeholder="Search by name, URL or group"
+        value={values.q}
+        onChange={(e) => onChange('q', e.target.value)}
+        className={`${filterInput} min-w-56 flex-1`}
+      />
+      <select aria-label="Status" value={values.status} onChange={(e) => onChange('status', e.target.value)} className={filterInput}>
+        <option value="">All statuses</option>
+        {MONITOR_STATUSES.map((s) => (
+          <option key={s} value={s}>
+            {STATUS_LABEL[s]}
+          </option>
+        ))}
+      </select>
+      <select aria-label="Type" value={values.type} onChange={(e) => onChange('type', e.target.value)} className={filterInput}>
+        <option value="">All types</option>
+        {MONITOR_TYPES.map((t) => (
+          <option key={t} value={t}>
+            {t}
+          </option>
+        ))}
+      </select>
+      {shown !== total && (
+        <p role="status" className="text-sm text-ink-muted tabular-nums">
+          {shown} of {total}
+        </p>
+      )}
+    </search>
   )
 }
 
