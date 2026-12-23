@@ -322,9 +322,21 @@ describe('StatsService (PostgreSQL)', () => {
 
       expect(page.monitors.map((m) => m.id)).toEqual([shown.id]);
       expect(Object.keys(page.monitors[0]).sort()).toEqual(
-        ['days', 'groupName', 'id', 'name', 'recent', 'status', 'uptime24h', 'uptime90d'].sort(),
+        ['days', 'groupName', 'id', 'lastCheckedAt', 'name', 'recent', 'status', 'uptime24h', 'uptime90d'].sort(),
       );
       expect(JSON.stringify(page)).not.toContain('example.com');
+    });
+
+    it('reports when each monitor was last checked, or null if never', async () => {
+      const at = new Date('2027-01-01T10:00:00Z');
+      const checked = await createMonitor('last-checked', { lastCheckedAt: at });
+      const never = await createMonitor('never-checked');
+
+      const page = await statusOf([checked.id, never.id]);
+      const byId = new Map(page.monitors.map((m) => [m.id, m]));
+
+      expect(byId.get(checked.id)?.lastCheckedAt?.toISOString()).toBe(at.toISOString());
+      expect(byId.get(never.id)?.lastCheckedAt).toBeNull();
     });
 
     it('lists monitors by group, then name, with ungrouped ones last', async () => {

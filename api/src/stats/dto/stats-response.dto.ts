@@ -111,6 +111,9 @@ export class StatusPageMonitorDto {
   uptime24h: number | null;
   /** Results of the latest checks (up to 60), oldest first. */
   recent: boolean[];
+  /** When the monitor was last checked; null before its first check. Lets a reader judge freshness. */
+  @ApiProperty({ type: 'string', format: 'date-time', nullable: true })
+  lastCheckedAt: Date | null;
   /** Share of successful checks in the last 90 days, from hourly roll-ups. */
   @ApiProperty({ type: 'number', nullable: true })
   uptime90d: number | null;

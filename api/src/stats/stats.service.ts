@@ -296,8 +296,9 @@ export class StatsService {
       name: string;
       groupName: string | null;
       status: MonitorStatus;
+      lastCheckedAt: Date | null;
     }[] = await this.dataSource.query(
-      `SELECT id, name, group_name AS "groupName", status
+      `SELECT id, name, group_name AS "groupName", status, last_checked_at AS "lastCheckedAt"
          FROM monitors
         WHERE is_public AND is_active
         ORDER BY group_name NULLS LAST, name`,
