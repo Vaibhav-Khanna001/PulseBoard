@@ -10,6 +10,11 @@ const LIVE_SAFETY_MS = 60_000
 const STALE_MS = 45_000
 /** After a stuck stream, wait this long before trying the stream again. */
 const RETRY_MS = 60_000
+/**
+ * Same-origin by default. A host whose proxy buffers streams (Render's static-site
+ * rewrite) sets VITE_EVENTS_URL at build time to the API's own /api/events URL.
+ */
+const EVENTS_URL: string = import.meta.env.VITE_EVENTS_URL || '/api/events'
 /** Query keys whose data changes when monitors are checked. */
 const LIVE_KEYS = new Set(['monitors', 'status', 'maintenance'])
 
@@ -86,7 +91,7 @@ export function useLiveEvents(onStatusChange?: (event: CheckEvent) => void): voi
       }, STALE_MS)
     }
     const open = () => {
-      source = new EventSource('/api/events')
+      source = new EventSource(EVENTS_URL)
       alive()
       source.addEventListener('ready', () => {
         setMode('live')

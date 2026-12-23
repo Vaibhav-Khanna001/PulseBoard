@@ -1,7 +1,7 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import type { Application } from 'express';
+import type { Application, NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { appRole, workerRoutesOnly } from './app-role.js';
 import { requestLogging } from './common/request-logging.js';
@@ -19,6 +19,19 @@ export function configureApp(app: INestApplication): void {
   app.use(requestLogging);
 
   if (appRole() === 'worker') app.use(workerRoutesOnly);
+
+  // Render's static-site rewrite buffers streamed responses, so the deployed page opens
+  // the event stream on the API's own URL. Only this read-only route, without cookies or
+  // tokens, accepts that one origin; everything else stays same-origin (no CORS).
+  const eventsOrigin = process.env.EVENTS_ALLOWED_ORIGIN;
+  if (eventsOrigin) {
+    app.use('/api/events', (req: Request, res: Response, next: NextFunction) => {
+      res.setHeader('Vary', 'Origin');
+      if (req.headers.origin === eventsOrigin)
+        res.setHeader('Access-Control-Allow-Origin', eventsOrigin);
+      next();
+    });
+  }
 
   // Standard security headers (nosniff, frame-ancestors, HSTS, a CSP for Swagger UI...).
   app.use(helmet());

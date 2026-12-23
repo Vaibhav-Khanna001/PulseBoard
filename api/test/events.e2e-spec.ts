@@ -44,6 +44,7 @@ describe('Live events (PostgreSQL LISTEN/NOTIFY and SSE)', () => {
     await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
     targetUrl = `http://127.0.0.1:${(target.address() as AddressInfo).port}/`;
 
+    process.env.EVENTS_ALLOWED_ORIGIN = 'https://site.example';
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication();
     configureApp(app);
@@ -58,6 +59,7 @@ describe('Live events (PostgreSQL LISTEN/NOTIFY and SSE)', () => {
     await dataSource.getRepository(Monitor).delete({ name: Like(`${PREFIX}%`) });
     await app.close();
     await new Promise((resolve) => target.close(resolve));
+    delete process.env.EVENTS_ALLOWED_ORIGIN;
   });
 
   it('listens on its own connection', () => {
@@ -121,5 +123,18 @@ describe('Live events (PostgreSQL LISTEN/NOTIFY and SSE)', () => {
     } finally {
       abort.abort();
     }
+  });
+
+  it('lets only the configured site origin read the stream cross-origin', async () => {
+    const corsHeader = async (origin: string) => {
+      const abort = new AbortController();
+      const res = await fetch(`${base}/events`, { headers: { origin }, signal: abort.signal });
+      abort.abort();
+      return res.headers.get('access-control-allow-origin');
+    };
+    expect(await corsHeader('https://site.example')).toBe('https://site.example');
+    expect(await corsHeader('https://evil.example')).toBeNull();
+    const other = await fetch(`${base}/health`, { headers: { origin: 'https://site.example' } });
+    expect(other.headers.get('access-control-allow-origin')).toBeNull();
   });
 });
