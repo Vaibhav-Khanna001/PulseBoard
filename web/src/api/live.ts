@@ -101,7 +101,14 @@ export function useLiveEvents(onStatusChange?: (event: CheckEvent) => void): voi
         if (event.previousStatus) onChange.current?.(event)
       })
       // EventSource reconnects by itself; until it does, poll.
-      source.addEventListener('error', fallBack)
+      source.addEventListener('error', () => {
+        fallBack()
+        // An error reply (the API is down behind the proxy) closes the stream for good: try again later.
+        if (source?.readyState === EventSource.CLOSED) {
+          clearTimeout(watchdog)
+          retry = setTimeout(open, RETRY_MS)
+        }
+      })
     }
 
     open()
