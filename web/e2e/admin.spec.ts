@@ -183,6 +183,7 @@ test('the owner invites an editor, who joins, makes a change and shows up in the
   const stamp = Date.now()
   const email = `e2e-${stamp}@example.com`
   const monitorName = `e2e audited ${stamp}`
+  const person = `Erin ${stamp}`
   await page.goto('/team')
   await logIn(page, password!)
   await page.getByLabel('Invite by email').fill(email)
@@ -195,11 +196,11 @@ test('the owner invites an editor, who joins, makes a change and shows up in the
   const invitee = await (await browser.newContext()).newPage()
   await invitee.goto(link)
   await expect(invitee.getByText(`You were invited as editor with ${email}.`)).toBeVisible()
-  await invitee.getByLabel('Your name').fill('Erin Editor')
+  await invitee.getByLabel('Your name').fill(person)
   await invitee.getByLabel('Password').fill('a long enough password')
   await invitee.getByRole('button', { name: 'Create account' }).click()
   await expect(invitee.getByRole('heading', { name: 'Monitors' })).toBeVisible()
-  await expect(invitee.locator('header')).toContainText('Erin Editor')
+  await expect(invitee.locator('header')).toContainText(person)
   await invitee.getByRole('button', { name: 'Add monitor' }).click()
   await invitee.getByLabel('Name').fill(monitorName)
   await invitee.getByLabel('URL').fill('https://example.com')
@@ -211,8 +212,8 @@ test('the owner invites an editor, who joins, makes a change and shows up in the
   await expect(invitee.getByRole('button', { name: 'Create invite link' })).toHaveCount(0)
 
   await page.goto('/audit')
-  await expect(page.getByText(`Erin Editor created monitor ${monitorName}`)).toBeVisible()
-  await expect(page.getByText('Erin Editor joined as editor')).toBeVisible()
+  await expect(page.getByText(`${person} created monitor ${monitorName}`)).toBeVisible()
+  await expect(page.getByText(`${person} joined as editor`)).toBeVisible()
 
   // Clean up: the owner removes the monitor and the person.
   await page.goto('/')
