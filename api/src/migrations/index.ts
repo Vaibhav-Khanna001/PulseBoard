@@ -10,6 +10,7 @@ import { NotificationChannels1797977980348 } from './1797977980348-NotificationC
 import { AlertOutbox1797978459960 } from './1797978459960-AlertOutbox.js';
 import { TeamsAndEmailChannels1797978772555 } from './1797978772555-TeamsAndEmailChannels.js';
 import { Users1797990000000 } from './1797990000000-Users.js';
+import { Invites1798010636177 } from './1798010636177-Invites.js';
 
 /** Every migration, oldest first. The app runs pending ones at start-up (database.config.ts). */
 export const migrations = [
@@ -25,4 +26,5 @@ export const migrations = [
   AlertOutbox1797978459960,
   TeamsAndEmailChannels1797978772555,
   Users1797990000000,
+  Invites1798010636177,
 ];

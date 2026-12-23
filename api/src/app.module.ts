@@ -18,6 +18,7 @@ import { MetricsModule } from './metrics/metrics.module.js';
 import { MonitorsModule } from './monitors/monitors.module.js';
 import { SloModule } from './slo/slo.module.js';
 import { StatsModule } from './stats/stats.module.js';
+import { UsersModule } from './users/users.module.js';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { StatsModule } from './stats/stats.module.js';
     MaintenanceModule,
     ChannelsModule,
     EventsModule,
+    UsersModule,
 
     // Simulated services and seed data, only when DEMO_MODE=true.
     ConditionalModule.registerWhen(DemoModule, (env) => env.DEMO_MODE === 'true'),

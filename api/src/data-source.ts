@@ -10,6 +10,7 @@ import { migrations } from './migrations/index.js';
 import { MaintenanceWindow } from './maintenance/maintenance-window.entity.js';
 import { Monitor } from './monitors/monitor.entity.js';
 import { CheckRollup } from './stats/check-rollup.entity.js';
+import { Invite } from './users/invite.entity.js';
 import { User } from './users/user.entity.js';
 
 /**
@@ -30,6 +31,7 @@ export default new DataSource({
     NotificationChannel,
     AlertOutbox,
     User,
+    Invite,
   ],
   migrations,
 });
