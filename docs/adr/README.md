@@ -10,3 +10,4 @@ Short records of the decisions that shape PulseBoard: the context, what was deci
 | [0004](0004-multi-window-burn-rate-alerts.md) | SLO alerts use multi-window burn rates | Accepted |
 | [0005](0005-api-and-worker-roles-in-one-image.md) | API and worker are roles of one image, not separate services | Accepted |
 | [0006](0006-ssrf-guard-checks-every-hop.md) | The SSRF guard resolves and checks every hop | Accepted |
+| [0007](0007-live-updates-with-listen-notify-and-sse.md) | Live updates use PostgreSQL LISTEN/NOTIFY and Server-Sent Events, not Redis | Accepted |
