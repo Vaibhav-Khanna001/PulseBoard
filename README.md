@@ -54,7 +54,8 @@ Small teams usually learn that their site is down from a customer. Hosted monito
 - **Monitor controls:** pause, resume and "check now" for every monitor.
 - **Live updates:** the dashboard and status page update about a second after a check, over Server-Sent Events, with a toast when a monitor goes down or recovers. If a proxy blocks the stream, they fall back to polling by themselves.
 - **Dashboard tools:** search and filter by status and type (kept in the URL, so a filtered view can be shared), and a dark theme with its own colour steps that follows the OS or a toggle.
-- **Safe to run in public:** an optional admin password protects every change while anyone can browse, private and internal addresses are refused, and raw checks are kept for 7 days (hourly roll-ups keep 100 days of history).
+- **Team accounts:** invite people by single-use link as Viewer, Editor or Owner. Viewers see internal pages, editors change monitors and alerts, and owners also manage people. An **audit log** shows who changed what, and when.
+- **Safe to run in public:** logins protect every change while anyone can browse, private and internal addresses are refused, and raw checks are kept for 7 days (hourly roll-ups keep 100 days of history).
 - **Demo mode:** seeds 21 monitors in three groups, covering every check type: real services (GitHub, npm, PyPI, Cloudflare, public DNS resolvers, certificates) plus a simulated platform with flaky, slow and failing services and a heartbeat job that misses a run every 30 minutes.
 - **API docs:** generated with Swagger at `/api/docs`.
 
@@ -172,7 +173,8 @@ However many workers run, every gap stays within one 5-second tick of the monito
 | **Production-shaped containers** | Multi-stage images (API 353 MB, web 73 MB) and a non-root API user. nginx serves the SPA, caches hashed assets for a year and reverse-proxies `/api`, so the app is same-origin and needs no CORS. It resolves the API through Docker's DNS on each request, so it keeps working when the API container is replaced or scaled. Health checks and `depends_on: service_healthy` start the services in order: db, then api, then web. Once the images are built, every public monitor is green about 25 seconds after `docker compose up`. |
 | **A UI that never overstates health** | Minutes where every check failed, or where no checks ran, show as gaps in the latency chart, not as zeros. When the API stops responding, the "Live" indicator switches to "Reconnecting", and pages keep their last data with a notice, then recover on their own. Validation rules live only on the server, and the form shows its messages. |
 | **Small public bundle** | The detail page, the only one with charts, is lazy-loaded. The dashboard and public status page download 100 kB of gzipped JavaScript instead of 218 kB. |
-| **Writes locked by default** | With `ADMIN_PASSWORD` set, a global guard requires a token on every request that changes data, including routes added later; reads stay public. Tokens are HMAC-signed with Node's `crypto` (no auth library), compared in constant time, and expire after 12 hours. Ten failed logins lock login for 15 minutes. |
+| **Accounts and roles without an auth library** | Passwords are hashed with scrypt from Node's `crypto` at OWASP's minimum cost, and tokens are HMAC-signed with a key that includes the user's password hash. The guard looks the user up on every protected request, so removing someone or changing their password or role takes effect on their next request, which stateless JWTs cannot do without a deny list. A global guard defaults every write to Editor, so routes added later are protected too. The `ADMIN_PASSWORD` owner is restored at start-up, so a team can never lock itself out, and the API refuses to remove the last owner, under a row lock. Invite links are single-use, expire in 7 days, and only their SHA-256 is stored. [ADR 0008](docs/adr/0008-accounts-roles-and-audit-without-an-auth-library.md). |
+| **An audit log that writes itself** | Write routes carry one decorator, `@Audit('monitor.deleted')`. An interceptor records the actor, action and target after the handler succeeds, reading a deleted target's name first, and copies names in so the history survives deletions. Failed and refused requests leave no entry, and request bodies, which can hold passwords and webhook URLs, are never stored. |
 | **SSRF guard** | The server fetches URLs that users supply, so with `BLOCK_PRIVATE_URLS=true` it resolves each host and refuses private, loopback and link-local addresses, including the cloud metadata endpoint. Redirects are followed one hop at a time so a public URL cannot redirect into the private network. TCP and TLS checks resolve the host once, apply the same rule, and connect to exactly that address, so a second DNS answer cannot redirect them. |
 | **Versioned migrations, applied once** | The schema comes only from TypeORM migrations in `api/src/migrations`. They run at start-up under a PostgreSQL advisory lock, so replicas that boot together apply each migration exactly once. The baseline adopts databases created by earlier schema sync, so upgrading keeps existing data. |
 | **Live updates without new infrastructure** | Workers and API processes share no memory, so events travel through PostgreSQL's `LISTEN/NOTIFY` rather than Redis. A notification is sent only when the check's transaction commits, so a rolled-back change is never announced. Status changes always go out; routine check events are throttled to one a second with RxJS, so a burst of checks costs each browser one refetch. The browser counts as live only once events actually arrive: if a proxy buffers the stream, a watchdog notices within 45 s and the page polls every 10 s instead, then tries the stream again. Integration tests prove that a commit is announced and a rollback is not. |
@@ -203,6 +205,7 @@ erDiagram
     MAINTENANCE_WINDOWS }o--o{ MONITORS : covers
     NOTIFICATION_CHANNELS }o--o{ MONITORS : "alerts for"
     NOTIFICATION_CHANNELS ||--o{ ALERT_OUTBOX : delivers
+    USERS |o--o{ INVITES : sends
     MONITORS {
         uuid id PK
         varchar name
@@ -292,6 +295,33 @@ erDiagram
         int latency_count
         int_array latency_histogram
     }
+    USERS {
+        uuid id PK
+        varchar email UK
+        varchar name
+        text password_hash "scrypt"
+        varchar role "VIEWER, EDITOR or OWNER"
+        timestamptz last_login_at
+    }
+    INVITES {
+        uuid id PK
+        varchar email
+        varchar role
+        varchar token_hash UK "SHA-256 of the link token"
+        uuid invited_by_id FK
+        timestamptz expires_at
+        timestamptz accepted_at
+    }
+    AUDIT_EVENTS {
+        bigint id PK
+        timestamptz at
+        uuid actor_id
+        varchar actor_name
+        varchar action
+        varchar target_id
+        varchar target_name
+        varchar detail
+    }
 ```
 
 Indexes:
@@ -305,24 +335,26 @@ Indexes:
 
 ## Testing
 
-333 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
+348 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| Unit (`npm test`) | 203 | The incident and DEGRADED state machine; live event parsing and throttling (RxJS marble tests); SLO error budgets, burn rates and alert levels; histogram percentiles; the overall status with maintenance; badge rendering and escaping; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, backlog draining, slow-endpoint isolation and clean shutdown; the `APP_ROLE` switch and the worker's route filter; alert formats for Slack, Discord, Teams, plain webhooks and email, including SLO and slow-response alerts; webhook signatures (valid, tampered, expired); the outbox retry schedule; channel target validation and masking; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
+| Unit (`npm test`) | 203 | The incident and DEGRADED state machine; live event parsing and throttling (RxJS marble tests); SLO error budgets, burn rates and alert levels; histogram percentiles; the overall status with maintenance; badge rendering and escaping; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; scrypt password hashing and role ordering; private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, backlog draining, slow-endpoint isolation and clean shutdown; the `APP_ROLE` switch and the worker's route filter; alert formats for Slack, Discord, Teams, plain webhooks and email, including SLO and slow-response alerts; webhook signatures (valid, tampered, expired); the outbox retry schedule; channel target validation and masking; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
 | Job claiming | 5 | Eight concurrent claimers over 200 due monitors never receive the same monitor. Paused and not-yet-due monitors are skipped. The next check is scheduled from the due time, and a monitor far behind skips ahead instead of catching up. |
 | Check recording | 9 | TCP and heartbeat monitors recorded end to end. Slow successful checks make a monitor DEGRADED without an incident or an alert. A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. One alert is queued when the incident opens and one when it resolves, slow and normal-again alerts reach only channels that asked for them, none are queued without a channel, and an unreachable receiver never affects the recorded check. |
 | Alert outbox | 8 | A rolled-back transaction leaves no alert. Delivery happens once, a 503 is retried with backoff and the same delivery ID, a 404 gives up at once and six 503s give up for good. Two dispatchers deliver 20 alerts exactly once each, an expired lease is retried, finished rows are purged, and deleting a channel removes its queue. |
 | Stats SQL | 17 | Exact uptime, average, p50, p95 and p99 for known data, time buckets, nulls rather than zeros when there is no data, and the status page's privacy rules. 30- and 90-day stats from roll-ups match the raw numbers, and the status page gets exactly 90 UTC days per monitor. Services come back ordered by group, and the incident history pages by keyset without causes or private monitors. |
 | Maintenance windows | 8 | A window stops checks and sets MAINTENANCE, a monitor with an open incident returns as DOWN, scheduled windows and paused monitors are left alone, the list exposes only monitor names, bad dates and unknown monitors are refused, and the status page shows only public monitors' windows. |
-| Admin auth | 6 | With a password set, reads stay public, changes without a valid token get 401, and a token from login allows create, update and delete. A heartbeat's token needs an admin to read, while the ping itself needs none. |
+| Accounts and roles | 10 | Reads stay public; changes need a login. The owner is created from `ADMIN_PASSWORD` and restored if it was demoted or its password lost. Login works by email or, for that owner, by password alone. Tampered, malformed and 12-hour-old tokens are refused, a removed user or a changed password ends sessions at once, viewers get 403 on changes, and ten failures lock one account without locking others. |
+| Team and invites | 5 | An invite creates exactly the invited role once; three simultaneous acceptances of one link create one account. Invites for existing accounts, from non-owners or with unknown roles are refused, and revoked links stop working. Role changes apply to the existing token at once, and the last owner can be neither demoted nor removed. |
+| Audit log | 4 | Create, pause, resume, edit and delete are recorded in order, with names, including a deleted monitor's. Failed or refused changes record nothing, and invite tokens and passwords never appear. The log is for the team only and pages newest first. |
 | Demo seed | 1 | The catalog is added to an older database by name, without duplicating or touching existing monitors, and exactly one upcoming maintenance window is kept. |
 | SLOs | 6 | Known histories give the exact error budget, burn rate per window and alert level (page, ticket or none). The alert job pages once, sends the all-clear when the burn stops, and clears the level when the SLO is removed. |
 | Roll-ups and retention | 4 | Hourly sums and histograms are exact, a second run changes nothing, raw checks survive until their hour is rolled up and then go after 7 days, and roll-ups go after 100 days. |
 | HTTP end to end | 34 | The whole app over HTTP: embeddable SVG badges for public monitors only, health, request IDs, creating each check type and rejecting bad settings per type, heartbeat pings, incident updates and maintenance windows over HTTP, validation messages, 400 and 404 handling, pause and resume, "check now", notification channels (targets and signing secrets never returned, the secret shown once, test alerts, email refused without an API key), the status page never leaking URLs, cascade delete, Prometheus metrics without names or URLs, and the OpenAPI document. |
-| Live events | 5 | A committed check event reaches listeners and a rolled-back one never does, a real check publishes its status change, and a browser-style client reads the event stream over HTTP. |
+| Live events | 6 | A committed check event reaches listeners and a rolled-back one never does, a real check publishes its status change, and a browser-style client reads the event stream over HTTP. Only the configured site origin may open the stream from another host. |
 | Rate limits and headers | 3 | A client over the limit gets 429 while other clients are unaffected, the health check is never limited, and security headers are sent. |
-| Browser (Playwright) | 24 | In Chromium at desktop and phone sizes, against the Docker stack: the header going Live over the event stream, a status change arriving as a toast without a reload, filters kept in the URL, the dark theme surviving a reload, the read-only dashboard, detail page and chart, the error budget card and the p50/p95/p99 lines, the 90-day range and a badge that loads, the status page's privacy and its 90 daily segments, a wrong password, an admin creating, opening and deleting a monitor, a heartbeat monitor that turns UP when its ping URL is called, status-page groups and incident history, scheduling and cancelling maintenance, an incident update that visitors see, and a webhook channel created (secret shown once), tested, linked to a monitor and removed. |
+| Browser (Playwright) | 25 | In Chromium at desktop and phone sizes, against the Docker stack: an owner inviting an editor who joins in a separate session, creates a monitor, sees the team read-only and appears in the audit log, the header going Live over the event stream, a status change arriving as a toast without a reload, filters kept in the URL, the dark theme surviving a reload, the read-only dashboard, detail page and chart, the error budget card and the p50/p95/p99 lines, the 90-day range and a badge that loads, the status page's privacy and its 90 daily segments, a wrong password, an admin creating, opening and deleting a monitor, a heartbeat monitor that turns UP when its ping URL is called, status-page groups and incident history, scheduling and cancelling maintenance, an incident update that visitors see, and a webhook channel created (secret shown once), tested, linked to a monitor and removed. |
 
 ```bash
 docker compose up -d db                   # PostgreSQL on localhost:5433
@@ -341,15 +373,24 @@ All routes are under `/api`. Full interactive docs are at `/api/docs`, and the O
 | GET | `/health` | Liveness and database check |
 | GET | `/metrics` | Prometheus metrics (text format) |
 | GET | `/events` | Server-Sent Events: `check` when a monitor is checked (with `previousStatus` when its status changed), `ping` every 20 s |
-| GET | `/auth` | Whether changes need the admin password |
-| POST | `/auth/login` | Exchange the admin password for a token valid for 12 hours |
+| GET | `/auth` | Whether changes need a login |
+| POST | `/auth/login` | Exchange an email and password for a token valid for 12 hours |
+| GET | `/auth/me` | The logged-in user and their role |
+| GET | `/users` | The team (Viewer) |
+| PATCH | `/users/:id` | Change someone's role (Owner) |
+| DELETE | `/users/:id` | Remove someone; their sessions end at once (Owner) |
+| GET or POST | `/invites` | Pending invites, or create one; the response carries the link's token once (Owner) |
+| DELETE | `/invites/:id` | Revoke an invite (Owner) |
+| GET | `/invites/:token` | What an invite link offers |
+| POST | `/invites/:token/accept` | Create the account and log it in |
+| GET | `/audit?limit=&before=` | Who changed what, newest first (Viewer) |
 | GET | `/monitors` | All monitors with 24h uptime and their last 30 checks |
 | POST | `/monitors` | Create a monitor |
 | GET | `/monitors/:id` | Get one monitor |
 | PATCH | `/monitors/:id` | Update a monitor; `isActive` pauses or resumes it |
 | DELETE | `/monitors/:id` | Delete a monitor with its history |
 | POST | `/monitors/:id/check` | Run a check now |
-| GET | `/monitors/:id/heartbeat` | A heartbeat monitor's ping path (admin only) |
+| GET | `/monitors/:id/heartbeat` | A heartbeat monitor's ping path (Editor) |
 | GET or POST | `/heartbeat/:token` | Ping from a job: records a heartbeat, no login needed |
 | GET | `/monitors/:id/stats?range=1h\|24h\|7d\|30d\|90d` | Uptime %, average, p50, p95 and p99 latency, time series |
 | GET | `/monitors/:id/slo` | Error budget over 30 days, burn rates over 5 m, 30 m, 1 h and 6 h, and the alert level |
@@ -384,7 +425,7 @@ curl -X POST http://localhost:8080/api/monitors \
        "channelIds":["<channel id>"]}'
 ```
 
-When `ADMIN_PASSWORD` is set, every request that changes data needs `Authorization: Bearer <token>` from `POST /api/auth/login`.
+When `ADMIN_PASSWORD` is set, every request that changes data needs `Authorization: Bearer <token>` from `POST /api/auth/login` (`{"email": "…", "password": "…"}`), from an account whose role allows it.
 
 `target` is write-only. A `webhook` channel's response includes `signingSecret` once; verify deliveries like this:
 
@@ -423,7 +464,8 @@ The dev servers and the full Docker stack can run at the same time: in Docker th
 | `APP_ROLE` | `all` | `api` serves HTTP only, `worker` runs checks, alerts and the other background jobs, `all` does both. Compose runs one `api` and one `worker` |
 | `RATE_LIMIT_PER_MINUTE` | `600` | API requests allowed per client IP per minute; over it, 429. The health check is exempt |
 | `WEB_PORT` | `8080` | Host port for the Docker stack (nginx) |
-| `ADMIN_PASSWORD` | unset | When set, every change needs this password (via `/api/auth/login`); reads stay public. Unset means anyone can make changes |
+| `ADMIN_PASSWORD` | unset | Turns accounts on: changes need a login, reads stay public. It is also the password of the `ADMIN_EMAIL` owner, restored at every start-up. Unset means anyone can make changes |
+| `ADMIN_EMAIL` | `admin@pulseboard.local` | The owner account created from `ADMIN_PASSWORD` |
 | `BLOCK_PRIVATE_URLS` | `false` | `true` refuses monitor and webhook URLs that resolve to private, loopback or link-local addresses. Turn it on for any public deployment |
 | `EVENTS_ALLOWED_ORIGIN` | unset | A site origin allowed to open `/api/events` from another host, for proxies that buffer streams (the Render setup) |
 | `PUBLIC_URL` | unset | Where PulseBoard is served, e.g. `https://status.example.com`. Alerts then link to the monitor's page |
@@ -439,7 +481,7 @@ PulseBoard deploys for free on [Render](https://render.com) (API and web app) wi
    - `DATABASE_URL`: the Neon connection string.
    - `ADMIN_PASSWORD`: a long random password, for example from `openssl rand -base64 24`.
 3. **Addresses.** Render may add a suffix to the service names. Put the API's real URL in the `/api/*` rewrite, `VITE_EVENTS_URL` and the CSP's `connect-src`, and the site's URL in `EVENTS_ALLOWED_ORIGIN`, all in `render.yaml`; then push.
-4. **Open the static site's URL.** The demo monitors appear within a minute. Use **Admin login** to add your own.
+4. **Open the static site's URL.** The demo monitors appear within a minute. **Log in** as `admin@pulseboard.local` (or your `ADMIN_EMAIL`) with `ADMIN_PASSWORD`, then invite your team from **Team**.
 
 The Blueprint turns on what a public instance needs: the admin password, `BLOCK_PRIVATE_URLS=true`, and deploys that wait for CI to pass (`autoDeployTrigger: checksPass`). The React app is a static site; Render proxies `/api/*` to the API, so the browser calls a relative `/api` path. The one exception is the live event stream: Render's rewrite buffers streamed responses, so the page opens `/api/events` on the API's own URL, and the API allows exactly that origin on exactly that route. Without it the page still works, polling every 10 s.
 
@@ -483,7 +525,9 @@ PulseBoard/
 │   │   ├── common/         request IDs and access logs
 │   │   ├── metrics/        Prometheus registry and /api/metrics
 │   │   ├── events/         LISTEN/NOTIFY listener and the /api/events stream
-│   │   ├── auth/           admin password, signed tokens, guard on every change
+│   │   ├── auth/           scrypt passwords, signed tokens, the role guard on every route
+│   │   ├── users/          accounts, roles, invites and the last-owner rule
+│   │   ├── audit/          @Audit decorator, interceptor and /api/audit
 │   │   ├── monitors/       entity, DTOs, CRUD, job claiming
 │   │   ├── checks/         checker, scheduler, incident state machine, SSRF guard, retention
 │   │   │   └── probes/     one class per check type: HTTP, TCP, DNS, TLS, heartbeat
@@ -502,7 +546,7 @@ PulseBoard/
     └── src/
         ├── api/            typed client and TanStack Query hooks
         ├── components/     StatusBadge, UptimeBar, LatencyChart, ...
-        └── pages/          Dashboard, MonitorDetail, Maintenance, Channels, Status, StatusHistory
+        └── pages/          Dashboard, MonitorDetail, Maintenance, Channels, Team, Audit, Invite, Status, StatusHistory
 ```
 
 ## Trade-offs and next steps
@@ -511,7 +555,10 @@ These choices were deliberate, to keep the first version small:
 
 - **Events say what changed, not the new data.** A browser refetches after an event, so each event costs one request per open tab; that keeps one source of truth and is still far less than polling, and the throttle caps it during bursts.
 - **Missed events are not replayed.** `NOTIFY` is fire and forget, so events sent while a browser or an API process was disconnected are gone. The page refetches whenever the stream connects, and polls once a minute while live, which also catches changes no check announces (a pause, or an edit in another tab).
-- **One admin, not user accounts.** A single password protects changes, which suits one team. The login lockout counts failures for the whole server rather than per client, so an attack also locks the admin out for 15 minutes.
+- **Invite links are not emailed.** The owner copies the link and sends it; there is no password reset by email either. Both could reuse the email channel's sender.
+- **Roles cover the whole instance,** not individual monitors or groups.
+- **The audit entry follows the change, outside its transaction.** A crash between the two would lose the entry; a compliance-grade log would write it in the same transaction.
+- **Login lockout is per account and per replica.** Failures are counted in memory, so each API replica counts on its own; the per-client rate limit still applies.
 - **Raw checks are kept for 7 days; hourly roll-ups for 100.** Beyond that, `check_results` partitioned by month would make retention a `DROP PARTITION` instead of a `DELETE`.
 - **The SLO counts checks, not time.** A 99.9 % target allows 0.1 % of checks to fail. That is the usual definition for request-based SLOs; for a monitor whose interval changes it differs slightly from a time-based one. The 30-day budget comes from the hourly roll-ups, so it trails the latest checks by up to 10 minutes; the burn rates use raw checks and are live.
 - **A check lost mid-flight delays that monitor by one interval.** Claiming moves `next_check_at` forward before the check runs, so if the process dies during a check (a redeploy, an instance swap), the monitor waits for its next turn instead of being retried at once. That keeps a monitor from being checked twice; a lease that expires would retry sooner.
@@ -528,7 +575,9 @@ These choices were deliberate, to keep the first version small:
 - **"Check now" runs in the API process,** not on a worker. It is one check on demand, and routing it through the database to a worker would only add latency.
 
 **Roadmap:**
-- Per-user accounts and roles
+- Invite and password-reset emails through the email channel
+- Single sign-on (OIDC) for teams
+- `check_results` partitioned by month
 
 ## License
 
