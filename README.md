@@ -52,6 +52,8 @@ Small teams usually learn that their site is down from a customer. Hosted monito
 - **Maintenance windows:** schedule planned work for one or more monitors. During the window they are not checked, show Maintenance, and raise no incidents or alerts; the status page announces it in advance.
 - **Status badges:** SVG badges for a README or wiki (`status` or `uptime 30d | 99.95%`), with ready-to-paste Markdown on each public monitor's page.
 - **Monitor controls:** pause, resume and "check now" for every monitor.
+- **Live updates:** the dashboard and status page update about a second after a check, over Server-Sent Events, with a toast when a monitor goes down or recovers. If a proxy blocks the stream, they fall back to polling by themselves.
+- **Dashboard tools:** search and filter by status and type (kept in the URL, so a filtered view can be shared), and a dark theme with its own colour steps that follows the OS or a toggle.
 - **Safe to run in public:** an optional admin password protects every change while anyone can browse, private and internal addresses are refused, and raw checks are kept for 7 days (hourly roll-ups keep 100 days of history).
 - **Demo mode:** seeds 21 monitors in three groups, covering every check type: real services (GitHub, npm, PyPI, Cloudflare, public DNS resolvers, certificates) plus a simulated platform with flaky, slow and failing services and a heartbeat job that misses a run every 30 minutes.
 - **API docs:** generated with Swagger at `/api/docs`.
@@ -112,11 +114,15 @@ flowchart LR
     DB -->|"claim due alerts: FOR UPDATE SKIP LOCKED"| ALR
     ALR -->|"signed POST or email"| HOOK[Slack, Discord, Teams, webhook or email]
     JOBS --> DB
+    DB -.->|"LISTEN/NOTIFY on commit"| API
+    API -.->|"Server-Sent Events"| W
 ```
 
 One codebase and one Docker image run in two roles, chosen by `APP_ROLE` ([ADR 0005](docs/adr/0005-api-and-worker-roles-in-one-image.md)). The `api` container serves the REST API; `worker` containers run the scheduler and every other background job, so a burst of slow checks never slows the API, and checking capacity scales on its own. A single process with `APP_ROLE=all` (the default) does both, which is how the free Render deployment runs.
 
 There is no queue and no timer per monitor. Each monitor's `next_check_at` is its place in the schedule, and every worker claims due monitors from PostgreSQL with `FOR UPDATE SKIP LOCKED` ([ADR 0001](docs/adr/0001-postgres-as-the-job-queue.md)), so the schedule survives restarts and workers divide the work without talking to each other. The reasoning behind the main design choices is in [docs/adr](docs/adr/README.md).
+
+Browsers learn about changes without polling. The transaction that records a check also calls `pg_notify`, which PostgreSQL delivers only if the transaction commits. Each API process `LISTEN`s on one connection and streams the events to browsers as Server-Sent Events at `/api/events`. An event only says which monitor changed; the page then refetches through the normal API, so there is one source of truth ([ADR 0007](docs/adr/0007-live-updates-with-listen-notify-and-sse.md)).
 
 ### Scaling out
 
@@ -169,7 +175,8 @@ However many workers run, every gap stays within one 5-second tick of the monito
 | **Writes locked by default** | With `ADMIN_PASSWORD` set, a global guard requires a token on every request that changes data, including routes added later; reads stay public. Tokens are HMAC-signed with Node's `crypto` (no auth library), compared in constant time, and expire after 12 hours. Ten failed logins lock login for 15 minutes. |
 | **SSRF guard** | The server fetches URLs that users supply, so with `BLOCK_PRIVATE_URLS=true` it resolves each host and refuses private, loopback and link-local addresses, including the cloud metadata endpoint. Redirects are followed one hop at a time so a public URL cannot redirect into the private network. TCP and TLS checks resolve the host once, apply the same rule, and connect to exactly that address, so a second DNS answer cannot redirect them. |
 | **Versioned migrations, applied once** | The schema comes only from TypeORM migrations in `api/src/migrations`. They run at start-up under a PostgreSQL advisory lock, so replicas that boot together apply each migration exactly once. The baseline adopts databases created by earlier schema sync, so upgrading keeps existing data. |
-| **Observability built in** | Production logs are one JSON object per line, with authorization headers and passwords redacted. Every response carries an `X-Request-Id` (kept from a load balancer when it sends one), and each request logs its ID, route, status and duration. `/api/metrics` serves Prometheus metrics: checks by result, check duration, alert deliveries, API latency by route, monitors by status and scheduler backlog. No metric label holds a monitor name or URL. |
+| **Live updates without new infrastructure** | Workers and API processes share no memory, so events travel through PostgreSQL's `LISTEN/NOTIFY` rather than Redis. A notification is sent only when the check's transaction commits, so a rolled-back change is never announced. Status changes always go out; routine check events are throttled to one a second with RxJS, so a burst of checks costs each browser one refetch. The browser counts as live only once events actually arrive: if a proxy buffers the stream, a watchdog notices within 45 s and the page polls every 10 s instead, then tries the stream again. Integration tests prove that a commit is announced and a rollback is not. |
+| **Observability built in** | Production logs are one JSON object per line, with authorization headers and passwords redacted. Every response carries an `X-Request-Id` (kept from a load balancer when it sends one), and each request logs its ID, route, status and duration. `/api/metrics` serves Prometheus metrics: checks by result, check duration, alert deliveries, API latency by route, monitors by status, scheduler backlog and open event streams. No metric label holds a monitor name or URL. |
 | **Hardened HTTP surface** | helmet's security headers on the API, a strict Content-Security-Policy on the web app (nginx and Render), and per-IP rate limits (`RATE_LIMIT_PER_MINUTE`, 429 beyond it). |
 | **Safe public surface** | `/status` returns only the monitors marked public, and never their URLs. |
 | **Typed end to end** | TypeScript `strict` in both apps, with no `any`. The OpenAPI document is generated from the DTOs, and whole numbers are typed as integers. |
@@ -298,11 +305,11 @@ Indexes:
 
 ## Testing
 
-320 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
+333 automated tests, run by [GitHub Actions](.github/workflows/ci.yml) on every push. Wherever correctness depends on the database (locking, transactions, SQL), the tests run against a real PostgreSQL, not mocks. The integration test database is rebuilt from the migrations on every run.
 
 | Suite | Tests | What it proves |
 |---|---|---|
-| Unit (`npm test`) | 199 | The incident and DEGRADED state machine; SLO error budgets, burn rates and alert levels; histogram percentiles; the overall status with maintenance; badge rendering and escaping; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, backlog draining, slow-endpoint isolation and clean shutdown; the `APP_ROLE` switch and the worker's route filter; alert formats for Slack, Discord, Teams, plain webhooks and email, including SLO and slow-response alerts; webhook signatures (valid, tampered, expired); the outbox retry schedule; channel target validation and masking; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
+| Unit (`npm test`) | 203 | The incident and DEGRADED state machine; live event parsing and throttling (RxJS marble tests); SLO error budgets, burn rates and alert levels; histogram percentiles; the overall status with maintenance; badge rendering and escaping; every check type (text, JSON paths, TCP, DNS with a fake resolver, TLS against a local self-signed server, heartbeat deadlines) and per-type validation; the demo catalog; admin tokens (expiry, tampering, password rotation, login lockout); private-address blocking for checks, redirects and webhooks; the HTTP checker against a local server (timeouts, refused connections, redirects, expected status); the scheduler's concurrency limit, backlog draining, slow-endpoint isolation and clean shutdown; the `APP_ROLE` switch and the worker's route filter; alert formats for Slack, Discord, Teams, plain webhooks and email, including SLO and slow-response alerts; webhook signatures (valid, tampered, expired); the outbox retry schedule; channel target validation and masking; alert delivery with retries, timeouts and no redirects; request validation; overall status. |
 | Job claiming | 5 | Eight concurrent claimers over 200 due monitors never receive the same monitor. Paused and not-yet-due monitors are skipped. The next check is scheduled from the due time, and a monitor far behind skips ahead instead of catching up. |
 | Check recording | 9 | TCP and heartbeat monitors recorded end to end. Slow successful checks make a monitor DEGRADED without an incident or an alert. A check, its status change and its incident are written together. Ten failing checks that finish at once open exactly one incident, and recovery resolves it. One alert is queued when the incident opens and one when it resolves, slow and normal-again alerts reach only channels that asked for them, none are queued without a channel, and an unreachable receiver never affects the recorded check. |
 | Alert outbox | 8 | A rolled-back transaction leaves no alert. Delivery happens once, a 503 is retried with backoff and the same delivery ID, a 404 gives up at once and six 503s give up for good. Two dispatchers deliver 20 alerts exactly once each, an expired lease is retried, finished rows are purged, and deleting a channel removes its queue. |
@@ -313,8 +320,9 @@ Indexes:
 | SLOs | 6 | Known histories give the exact error budget, burn rate per window and alert level (page, ticket or none). The alert job pages once, sends the all-clear when the burn stops, and clears the level when the SLO is removed. |
 | Roll-ups and retention | 4 | Hourly sums and histograms are exact, a second run changes nothing, raw checks survive until their hour is rolled up and then go after 7 days, and roll-ups go after 100 days. |
 | HTTP end to end | 34 | The whole app over HTTP: embeddable SVG badges for public monitors only, health, request IDs, creating each check type and rejecting bad settings per type, heartbeat pings, incident updates and maintenance windows over HTTP, validation messages, 400 and 404 handling, pause and resume, "check now", notification channels (targets and signing secrets never returned, the secret shown once, test alerts, email refused without an API key), the status page never leaking URLs, cascade delete, Prometheus metrics without names or URLs, and the OpenAPI document. |
+| Live events | 5 | A committed check event reaches listeners and a rolled-back one never does, a real check publishes its status change, and a browser-style client reads the event stream over HTTP. |
 | Rate limits and headers | 3 | A client over the limit gets 429 while other clients are unaffected, the health check is never limited, and security headers are sent. |
-| Browser (Playwright) | 20 | In Chromium at desktop and phone sizes, against the Docker stack: the read-only dashboard, detail page and chart, the error budget card and the p50/p95/p99 lines, the 90-day range and a badge that loads, the status page's privacy and its 90 daily segments, a wrong password, an admin creating, opening and deleting a monitor, a heartbeat monitor that turns UP when its ping URL is called, status-page groups and incident history, scheduling and cancelling maintenance, an incident update that visitors see, and a webhook channel created (secret shown once), tested, linked to a monitor and removed. |
+| Browser (Playwright) | 24 | In Chromium at desktop and phone sizes, against the Docker stack: the header going Live over the event stream, a status change arriving as a toast without a reload, filters kept in the URL, the dark theme surviving a reload, the read-only dashboard, detail page and chart, the error budget card and the p50/p95/p99 lines, the 90-day range and a badge that loads, the status page's privacy and its 90 daily segments, a wrong password, an admin creating, opening and deleting a monitor, a heartbeat monitor that turns UP when its ping URL is called, status-page groups and incident history, scheduling and cancelling maintenance, an incident update that visitors see, and a webhook channel created (secret shown once), tested, linked to a monitor and removed. |
 
 ```bash
 docker compose up -d db                   # PostgreSQL on localhost:5433
@@ -332,6 +340,7 @@ All routes are under `/api`. Full interactive docs are at `/api/docs`, and the O
 |---|---|---|
 | GET | `/health` | Liveness and database check |
 | GET | `/metrics` | Prometheus metrics (text format) |
+| GET | `/events` | Server-Sent Events: `check` when a monitor is checked (with `previousStatus` when its status changed), `ping` every 20 s |
 | GET | `/auth` | Whether changes need the admin password |
 | POST | `/auth/login` | Exchange the admin password for a token valid for 12 hours |
 | GET | `/monitors` | All monitors with 24h uptime and their last 30 checks |
@@ -472,6 +481,7 @@ PulseBoard/
 │   │   ├── migrations/     versioned schema changes, run at start-up
 │   │   ├── common/         request IDs and access logs
 │   │   ├── metrics/        Prometheus registry and /api/metrics
+│   │   ├── events/         LISTEN/NOTIFY listener and the /api/events stream
 │   │   ├── auth/           admin password, signed tokens, guard on every change
 │   │   ├── monitors/       entity, DTOs, CRUD, job claiming
 │   │   ├── checks/         checker, scheduler, incident state machine, SSRF guard, retention
@@ -498,7 +508,8 @@ PulseBoard/
 
 These choices were deliberate, to keep the first version small:
 
-- **Polling, not push.** The UI refreshes every 10 s through TanStack Query, which is simple and cache-friendly. Server-Sent Events are the next step.
+- **Events say what changed, not the new data.** A browser refetches after an event, so each event costs one request per open tab; that keeps one source of truth and is still far less than polling, and the throttle caps it during bursts.
+- **Missed events are not replayed.** `NOTIFY` is fire and forget, so events sent while a browser or an API process was disconnected are gone. The page refetches whenever the stream connects, and polls once a minute while live, which also catches changes no check announces (a pause, or an edit in another tab).
 - **One admin, not user accounts.** A single password protects changes, which suits one team. The login lockout counts failures for the whole server rather than per client, so an attack also locks the admin out for 15 minutes.
 - **Raw checks are kept for 7 days; hourly roll-ups for 100.** Beyond that, `check_results` partitioned by month would make retention a `DROP PARTITION` instead of a `DELETE`.
 - **The SLO counts checks, not time.** A 99.9 % target allows 0.1 % of checks to fail. That is the usual definition for request-based SLOs; for a monitor whose interval changes it differs slightly from a time-based one. The 30-day budget comes from the hourly roll-ups, so it trails the latest checks by up to 10 minutes; the burn rates use raw checks and are live.
@@ -516,7 +527,6 @@ These choices were deliberate, to keep the first version small:
 - **"Check now" runs in the API process,** not on a worker. It is one check on demand, and routing it through the database to a worker would only add latency.
 
 **Roadmap:**
-- Live updates over SSE
 - Per-user accounts and roles
 
 ## License
