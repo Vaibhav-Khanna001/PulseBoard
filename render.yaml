@@ -20,9 +20,11 @@ services:
         value: "true"
       - key: DEMO_MODE
         value: "true"
+      - key: EVENTS_ALLOWED_ORIGIN # the site below may open /api/events here (see VITE_EVENTS_URL)
+        value: https://pulseboard-kpt0.onrender.com
 
   # React app on Render's CDN. /api/* is proxied to the API, so the browser
-  # still calls a relative /api path and no CORS is needed.
+  # calls a relative /api path; only the live event stream goes to the API directly.
   - type: web
     name: pulseboard
     runtime: static
@@ -30,11 +32,15 @@ services:
     buildCommand: npm ci && npm run build
     staticPublishPath: ./dist
     autoDeployTrigger: checksPass
+    envVars:
+      # The rewrite below buffers streamed responses, so live events go straight to the API.
+      - key: VITE_EVENTS_URL
+        value: https://pulseboard-api-utrq.onrender.com/api/events
     # Same security headers as web/nginx.conf.
     headers:
       - path: /*
         name: Content-Security-Policy
-        value: "default-src 'self'; img-src 'self' data:; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+        value: "default-src 'self'; img-src 'self' data:; style-src 'self'; connect-src 'self' https://pulseboard-api-utrq.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
       - path: /*
         name: X-Content-Type-Options
         value: nosniff

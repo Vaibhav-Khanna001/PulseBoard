@@ -425,6 +425,7 @@ The dev servers and the full Docker stack can run at the same time: in Docker th
 | `WEB_PORT` | `8080` | Host port for the Docker stack (nginx) |
 | `ADMIN_PASSWORD` | unset | When set, every change needs this password (via `/api/auth/login`); reads stay public. Unset means anyone can make changes |
 | `BLOCK_PRIVATE_URLS` | `false` | `true` refuses monitor and webhook URLs that resolve to private, loopback or link-local addresses. Turn it on for any public deployment |
+| `EVENTS_ALLOWED_ORIGIN` | unset | A site origin allowed to open `/api/events` from another host, for proxies that buffer streams (the Render setup) |
 | `PUBLIC_URL` | unset | Where PulseBoard is served, e.g. `https://status.example.com`. Alerts then link to the monitor's page |
 | `RESEND_API_KEY` | unset | Turns on email channels, sent through [Resend](https://resend.com) |
 | `ALERT_EMAIL_FROM` | `PulseBoard <onboarding@resend.dev>` | Sender for alert emails. Resend's test sender delivers only to your own Resend account's address; use a verified domain to email anyone |
@@ -437,10 +438,10 @@ PulseBoard deploys for free on [Render](https://render.com) (API and web app) wi
 2. **Blueprint.** In Render, choose **New > Blueprint**, connect this repository and apply it. Render asks for two secrets:
    - `DATABASE_URL`: the Neon connection string.
    - `ADMIN_PASSWORD`: a long random password, for example from `openssl rand -base64 24`.
-3. **API address.** If Render gave the API a URL other than `pulseboard-api.onrender.com`, update the `/api/*` rewrite in `render.yaml` and push.
+3. **Addresses.** Render may add a suffix to the service names. Put the API's real URL in the `/api/*` rewrite, `VITE_EVENTS_URL` and the CSP's `connect-src`, and the site's URL in `EVENTS_ALLOWED_ORIGIN`, all in `render.yaml`; then push.
 4. **Open the static site's URL.** The demo monitors appear within a minute. Use **Admin login** to add your own.
 
-The Blueprint turns on what a public instance needs: the admin password, `BLOCK_PRIVATE_URLS=true`, and deploys that wait for CI to pass (`autoDeployTrigger: checksPass`). The React app is a static site; Render proxies `/api/*` to the API, so the browser still calls a relative `/api` path and no CORS is needed.
+The Blueprint turns on what a public instance needs: the admin password, `BLOCK_PRIVATE_URLS=true`, and deploys that wait for CI to pass (`autoDeployTrigger: checksPass`). The React app is a static site; Render proxies `/api/*` to the API, so the browser calls a relative `/api` path. The one exception is the live event stream: Render's rewrite buffers streamed responses, so the page opens `/api/events` on the API's own URL, and the API allows exactly that origin on exactly that route. Without it the page still works, polling every 10 s.
 
 **Free-tier behaviour.** Render's free API sleeps after 15 minutes without visitors and takes about a minute to wake up, and the app tells visitors so while they wait. Checks run only while it is awake, so the history has gaps. An external pinger could keep it awake, but the scheduler queries the database every 5 seconds, so Neon's free compute allowance (100 CU-hours a month) would run out after about two weeks. A paid instance, or a database without a compute-hour limit, removes both limits.
 
