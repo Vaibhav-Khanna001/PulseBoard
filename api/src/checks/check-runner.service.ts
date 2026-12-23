@@ -7,6 +7,7 @@ import { AlertsService } from '../alerts/alerts.service.js';
 import type { AlertEventGroup } from '../channels/notification-channel.entity.js';
 import { Incident } from '../incidents/incident.entity.js';
 import { checkDuration, checksTotal } from '../metrics/metrics.js';
+import { publish } from '../events/live-event.js';
 import { Monitor } from '../monitors/monitor.entity.js';
 import { CheckResult } from './check-result.entity.js';
 import { CheckerService } from './checker.service.js';
@@ -99,6 +100,15 @@ export class CheckRunnerService {
       } else if (locked.status === 'DEGRADED' && next.status === 'UP') {
         queue('degraded', this.alertEvent('degraded.resolved', locked, null, now, now));
       }
+
+      // Delivered on commit, to the API process that serves browsers (it may be another one).
+      await publish(em, {
+        type: 'check',
+        monitorId,
+        name: locked.name,
+        status: next.status,
+        ...(next.status !== locked.status && { previousStatus: locked.status }),
+      });
 
       let queued = 0;
       for (const a of alerts) queued += await this.outbox.enqueue(em, monitorId, a.group, a.event);
