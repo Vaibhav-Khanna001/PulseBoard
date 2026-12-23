@@ -33,6 +33,23 @@ export function configureApp(app: INestApplication): void {
     });
   }
 
+  // Other sites (e.g. the owner's portfolio) may read the public status feed, and only it:
+  // GET /api/status, never its sub-routes or any other endpoint.
+  const statusOrigins = (process.env.STATUS_ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  if (statusOrigins.length) {
+    app.use('/api/status', (req: Request, res: Response, next: NextFunction) => {
+      if (req.method === 'GET' && (req.path === '/' || req.path === '')) {
+        res.setHeader('Vary', 'Origin');
+        const origin = req.headers.origin;
+        if (origin && statusOrigins.includes(origin)) res.setHeader('Access-Control-Allow-Origin', origin);
+      }
+      next();
+    });
+  }
+
   // Standard security headers (nosniff, frame-ancestors, HSTS, a CSP for Swagger UI...).
   app.use(helmet());
 

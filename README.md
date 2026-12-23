@@ -476,6 +476,7 @@ The dev servers and the full Docker stack can run at the same time: in Docker th
 | `ADMIN_EMAIL` | `admin@pulseboard.local` | The owner account created from `ADMIN_PASSWORD` |
 | `BLOCK_PRIVATE_URLS` | `false` | `true` refuses monitor and webhook URLs that resolve to private, loopback or link-local addresses. Turn it on for any public deployment |
 | `EVENTS_ALLOWED_ORIGIN` | unset | A site origin allowed to open `/api/events` from another host, for proxies that buffer streams (the Render setup) |
+| `STATUS_ALLOWED_ORIGINS` | unset | Comma-separated site origins allowed to read `GET /api/status` from the browser (e.g. a portfolio's status line). Nothing else is opened |
 | `PUBLIC_URL` | unset | Where PulseBoard is served, e.g. `https://status.example.com`. Alerts then link to the monitor's page |
 | `RESEND_API_KEY` | unset | Turns on email channels, sent through [Resend](https://resend.com) |
 | `ALERT_EMAIL_FROM` | `PulseBoard <onboarding@resend.dev>` | Sender for alert emails. Resend's test sender delivers only to your own Resend account's address; use a verified domain to email anyone |

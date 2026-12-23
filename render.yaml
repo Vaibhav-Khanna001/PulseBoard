@@ -22,6 +22,8 @@ services:
         value: "true"
       - key: EVENTS_ALLOWED_ORIGIN # the site below may open /api/events here (see VITE_EVENTS_URL)
         value: https://pulseboard-kpt0.onrender.com
+      - key: STATUS_ALLOWED_ORIGINS # comma-separated sites allowed to read GET /api/status (e.g. a portfolio)
+        sync: false
 
   # React app on Render's CDN. /api/* is proxied to the API, so the browser
   # calls a relative /api path; only the live event stream goes to the API directly.
