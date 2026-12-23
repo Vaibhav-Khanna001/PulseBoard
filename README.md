@@ -71,7 +71,7 @@ Small teams usually learn that their site is down from a customer. Hosted monito
 
 | Monitor detail | Public status page |
 |---|---|
-| <img src="docs/monitor-detail.png" alt="Monitor detail page: uptime, average and p95 latency tiles, a response-time chart with the p95 line, and the incident history" /> | <img src="docs/status-page.png" alt="Public status page: a partial outage banner, a scheduled maintenance notice, and services grouped into sections, each with its 90-day uptime and a bar of daily uptime" /> |
+| <img src="docs/monitor-detail.png" alt="Monitor detail page: uptime and p50, p95 and p99 response-time tiles, an hour of response-time percentiles, and the error budget with burn rates over four windows" /> | <img src="docs/status-page.png" alt="Public status page: a partial outage banner, a scheduled maintenance notice, and services grouped into sections, each with its 90-day uptime and a bar of daily uptime" /> |
 | Uptime, average and p95 latency, a response-time chart over 1 h, 24 h or 7 d, and every incident with its duration and cause. | What customers see: an overall banner and the last 60 checks per service. Internal URLs and private monitors never appear. |
 
 ## Quick start
