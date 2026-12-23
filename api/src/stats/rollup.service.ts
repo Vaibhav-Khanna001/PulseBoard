@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { OnApplicationBootstrap } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
+import { runsJobs } from '../app-role.js';
 import { HISTOGRAM_SQL } from './rollups.js';
 
 /** Any number, unique to this job; held only for the length of one roll-up. */
@@ -21,7 +22,7 @@ export class RollupService implements OnApplicationBootstrap {
   constructor(private readonly dataSource: DataSource) {}
 
   onApplicationBootstrap(): void {
-    void this.rollUpAndLog();
+    if (runsJobs()) void this.rollUpAndLog();
   }
 
   @Interval(10 * 60 * 1000)

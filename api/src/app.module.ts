@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { runsJobs } from './app-role.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ChannelsModule } from './channels/channels.module.js';
 import { ChecksModule } from './checks/checks.module.js';
@@ -28,7 +29,9 @@ import { StatsModule } from './stats/stats.module.js';
       useFactory: typeOrmOptions,
       dataSourceFactory: createDataSource,
     }),
-    ScheduleModule.forRoot(),
+    // Without the schedule module, @Interval methods never fire: that is the api role.
+    // runsJobs() reads APP_ROLE after ConfigModule above has loaded the .env files.
+    ...(runsJobs() ? [ScheduleModule.forRoot()] : []),
     // Per client IP, across all routes. shortcut: counts are kept in memory per replica,
     // so N replicas allow N times the limit; use shared storage (Redis) if that matters.
     ThrottlerModule.forRootAsync({

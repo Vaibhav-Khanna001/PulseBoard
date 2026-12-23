@@ -3,6 +3,7 @@ import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { Application } from 'express';
 import helmet from 'helmet';
+import { appRole, workerRoutesOnly } from './app-role.js';
 import { requestLogging } from './common/request-logging.js';
 
 /**
@@ -16,6 +17,8 @@ export function configureApp(app: INestApplication): void {
 
   // A request ID on every response, and one structured log line per request.
   app.use(requestLogging);
+
+  if (appRole() === 'worker') app.use(workerRoutesOnly);
 
   // Standard security headers (nosniff, frame-ancestors, HSTS, a CSP for Swagger UI...).
   app.use(helmet());

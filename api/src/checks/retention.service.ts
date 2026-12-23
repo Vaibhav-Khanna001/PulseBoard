@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { OnApplicationBootstrap } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
+import { runsJobs } from '../app-role.js';
 
 /** Raw check results are kept this long; longer ranges read the hourly roll-ups. */
 export const RETENTION_DAYS = 7;
@@ -21,7 +22,7 @@ export class RetentionService implements OnApplicationBootstrap {
   constructor(private readonly dataSource: DataSource) {}
 
   onApplicationBootstrap(): void {
-    void this.purgeAndLog();
+    if (runsJobs()) void this.purgeAndLog();
   }
 
   @Interval(60 * 60 * 1000)
