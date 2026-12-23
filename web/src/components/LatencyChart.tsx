@@ -115,7 +115,7 @@ export function LatencyChart({ series, range, now }: { series: SeriesPoint[]; ra
           minTickGap={32}
         />
         <YAxis
-          tickFormatter={(ms: number) => `${ms} ms`}
+          tickFormatter={(ms: number) => formatMs(ms)}
           tick={{ fill: AXIS_TEXT, fontSize: 12 }}
           tickLine={false}
           axisLine={false}
