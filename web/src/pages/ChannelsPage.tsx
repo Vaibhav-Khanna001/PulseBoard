@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { errorMessage } from '../api/client.ts'
-import { useCanEdit, useChannels, useCreateChannel, useDeleteChannel, useTestChannel } from '../api/hooks.ts'
+import { useCanEdit, useCanView, useChannels, useCreateChannel, useDeleteChannel, useTestChannel } from '../api/hooks.ts'
 import {
   ALERT_EVENT_GROUPS,
   CHANNEL_TYPES,
@@ -32,7 +32,8 @@ const TARGET_PLACEHOLDER: Record<ChannelType, string> = {
 /** Where alerts go. Monitors pick channels in their form; one channel can serve many monitors. */
 export function ChannelsPage() {
   const canEdit = useCanEdit()
-  const channels = useChannels(canEdit)
+  const canView = useCanView()
+  const channels = useChannels(canView)
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState<CreatedChannel | null>(null)
 
@@ -78,8 +79,8 @@ export function ChannelsPage() {
         </div>
       )}
 
-      {!canEdit ? (
-        <EmptyState title="Log in to manage notification channels" />
+      {!canView ? (
+        <EmptyState title="Log in to see notification channels" />
       ) : channels.isPending ? (
         <Skeleton className="h-40" />
       ) : !channels.data ? (
@@ -98,6 +99,7 @@ export function ChannelsPage() {
 }
 
 function ChannelItem({ channel: c }: { channel: Channel }) {
+  const canEdit = useCanEdit()
   const test = useTestChannel(c.id)
   const remove = useDeleteChannel()
   const delivery = test.data
@@ -113,7 +115,7 @@ function ChannelItem({ channel: c }: { channel: Channel }) {
             {c.monitorCount === 1 ? 'monitor' : 'monitors'}
           </p>
         </div>
-        <div className="flex gap-2">
+        {canEdit && (<div className="flex gap-2">
           <button type="button" className={secondaryButton} disabled={test.isPending} onClick={() => test.mutate()}>
             {test.isPending ? 'Sending…' : 'Send test'}
           </button>
@@ -127,7 +129,7 @@ function ChannelItem({ channel: c }: { channel: Channel }) {
           >
             Delete
           </button>
-        </div>
+        </div>)}
       </div>
       {delivery && !test.isPending && (
         <p role="status" className="flex items-center gap-2 rounded-lg bg-page px-3 py-2 text-sm">

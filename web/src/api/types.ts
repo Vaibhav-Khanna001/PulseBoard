@@ -283,9 +283,59 @@ export interface AuthInfo {
   required: boolean
 }
 
+export const ROLES = ['VIEWER', 'EDITOR', 'OWNER'] as const
+/** Viewers see internal pages, editors change monitors and alerts, owners also manage people. */
+export type Role = (typeof ROLES)[number]
+
+export interface AuthUser {
+  id: string
+  email: string
+  name: string
+  role: Role
+}
+
 export interface LoginResult {
   token: string
   expiresAt: string
+  user: AuthUser
+}
+
+export interface TeamMember extends AuthUser {
+  createdAt: string
+  lastLoginAt: string | null
+}
+
+export interface Invite {
+  id: string
+  email: string
+  role: Role
+  expiresAt: string
+  createdAt: string
+  invitedBy: string | null
+}
+
+/** Only the response to creating an invite carries its token; the link is /invite/<token>. */
+export interface CreatedInvite extends Invite {
+  token: string
+}
+
+export interface InvitePreview {
+  email: string
+  role: Role
+  expiresAt: string
+}
+
+export interface AuditEvent {
+  id: string
+  at: string
+  actorId: string | null
+  actorName: string | null
+  actorEmail: string | null
+  /** e.g. monitor.created, user.role_changed */
+  action: string
+  targetId: string | null
+  targetName: string | null
+  detail: string | null
 }
 
 /** GET /monitors/:id/heartbeat (admin only): the URL the monitored job calls. */

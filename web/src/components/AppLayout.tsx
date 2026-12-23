@@ -1,7 +1,7 @@
 import { Link, NavLink, Outlet } from 'react-router'
 import { REFRESH_MS, useApiReachable } from '../api/hooks.ts'
 import { statusToast, useLiveEvents, useLiveMode } from '../api/live.ts'
-import { AdminMenu } from './AdminMenu.tsx'
+import { AccountMenu } from './AccountMenu.tsx'
 import { Logo } from './Logo.tsx'
 import { toast } from '../lib/toast.ts'
 import { ThemeToggle } from './ThemeToggle.tsx'
@@ -23,11 +23,12 @@ export function AppLayout() {
     <div className="min-h-screen">
       <header className="sticky top-0 z-10 border-b border-black/10 bg-surface/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:gap-6 sm:px-6">
-          <Link to="/" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
+          <Link to="/" aria-label="PulseBoard home" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
             <Logo />
-            PulseBoard
+            <span className="hidden sm:inline">PulseBoard</span>
           </Link>
-          <nav className="flex items-center gap-1" aria-label="Main">
+          {/* On a phone the links scroll sideways rather than push the account controls off screen. */}
+          <nav className="flex min-w-0 items-center gap-1 overflow-x-auto" aria-label="Main">
             <NavLink to="/" end className={navLink}>
               Monitors
             </NavLink>
@@ -37,6 +38,9 @@ export function AppLayout() {
             <NavLink to="/channels" className={navLink}>
               Alerts
             </NavLink>
+            <NavLink to="/team" className={navLink}>
+              Team
+            </NavLink>
             <a href="/status" target="_blank" rel="noreferrer" className={navLink({ isActive: false })}>
               Status page ↗
             </a>
@@ -44,13 +48,13 @@ export function AppLayout() {
               API docs ↗
             </a>
           </nav>
-          <div className="ml-auto flex items-center gap-4">
+          <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-4">
             <p className="hidden items-center gap-2 text-xs text-ink-muted sm:flex" role="status">
               <span className={`size-1.5 rounded-full ${reachable ? 'bg-up' : 'animate-pulse bg-down'}`} aria-hidden="true" />
               {!reachable ? 'Reconnecting to the API…' : live ? 'Live' : `Refreshes every ${REFRESH_MS / 1000}s`}
             </p>
             <ThemeToggle />
-            <AdminMenu />
+            <AccountMenu />
           </div>
         </div>
       </header>

@@ -10,9 +10,17 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { setToken, useToken } from './auth.ts'
 import { api, ApiError } from './client.ts'
 import { refreshInterval } from './live.ts'
+import { ROLES } from './types.ts'
 import type {
   AlertDelivery,
+  AuditEvent,
   AuthInfo,
+  AuthUser,
+  CreatedInvite,
+  Invite,
+  InvitePreview,
+  Role,
+  TeamMember,
   Channel,
   ChannelInput,
   CreatedChannel,
@@ -51,6 +59,8 @@ export const queryKeys = {
   maintenance: ['maintenance'] as const,
   channels: ['channels'] as const,
   auth: ['auth'] as const,
+  team: ['team'] as const,
+  audit: ['audit'] as const,
 }
 
 export function useMonitors() {
@@ -299,18 +309,101 @@ export function useAuthInfo() {
   })
 }
 
-/** Whether this browser may change monitors: auth is off, or the admin is logged in. */
-export function useCanEdit(): boolean {
-  const info = useAuthInfo()
+/** The logged-in user, read from the server so a role change shows at once. */
+export function useMe() {
   const token = useToken()
-  return info.data !== undefined && (!info.data.required || token !== null)
+  return useQuery({
+    queryKey: [...queryKeys.auth, 'me', token],
+    queryFn: () => api<AuthUser>('/auth/me'),
+    enabled: token !== null,
+    staleTime: 60_000,
+  })
 }
+
+/**
+ * What this browser may do. With auth off (local development) everyone is an owner;
+ * logged out, null.
+ */
+export function useRole(): Role | null {
+  const info = useAuthInfo()
+  const me = useMe()
+  if (!info.data) return null
+  if (!info.data.required) return 'OWNER'
+  return me.data?.role ?? null
+}
+
+const rank = (role: Role | null) => (role ? ROLES.indexOf(role) : -1)
+/** Whether this browser may change monitors, channels and maintenance. */
+export const useCanEdit = (): boolean => rank(useRole()) >= rank('EDITOR')
+/** Whether this browser may see internal pages: channels, team and audit log. */
+export const useCanView = (): boolean => rank(useRole()) >= rank('VIEWER')
+export const useIsOwner = (): boolean => useRole() === 'OWNER'
 
 export function useLogin() {
   return useMutation({
-    mutationFn: (password: string) =>
-      api<LoginResult>('/auth/login', { method: 'POST', body: JSON.stringify({ password }) }),
+    mutationFn: (body: { email: string; password: string }) =>
+      api<LoginResult>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: ({ token }) => setToken(token),
+  })
+}
+
+export function useTeam(enabled: boolean) {
+  return useQuery({ queryKey: queryKeys.team, queryFn: () => api<TeamMember[]>('/users'), enabled })
+}
+
+export function useInvites(enabled: boolean) {
+  return useQuery({ queryKey: [...queryKeys.team, 'invites'], queryFn: () => api<Invite[]>('/invites'), enabled })
+}
+
+function useTeamMutation<T, V>(mutationFn: (vars: V) => Promise<T>) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.team })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.audit })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.auth })
+    },
+  })
+}
+
+export const useCreateInvite = () =>
+  useTeamMutation((body: { email: string; role: Role }) =>
+    api<CreatedInvite>('/invites', { method: 'POST', body: JSON.stringify(body) }),
+  )
+export const useRevokeInvite = () =>
+  useTeamMutation((id: string) => api<void>(`/invites/${id}`, { method: 'DELETE' }))
+export const useSetRole = () =>
+  useTeamMutation(({ id, role }: { id: string; role: Role }) =>
+    api<TeamMember>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+  )
+export const useRemoveUser = () => useTeamMutation((id: string) => api<void>(`/users/${id}`, { method: 'DELETE' }))
+
+export function useInvitePreview(token: string) {
+  return useQuery({
+    queryKey: ['invite', token],
+    queryFn: () => api<InvitePreview>(`/invites/${encodeURIComponent(token)}`),
+    retry: false,
+  })
+}
+
+export function useAcceptInvite(token: string) {
+  return useMutation({
+    mutationFn: (body: { name: string; password: string }) =>
+      api<LoginResult>(`/invites/${encodeURIComponent(token)}/accept`, { method: 'POST', body: JSON.stringify(body) }),
+    onSuccess: ({ token: session }) => setToken(session),
+  })
+}
+
+/** Who changed what, newest first, a page at a time. */
+export function useAuditLog(enabled: boolean, pageSize = 50) {
+  return useInfiniteQuery({
+    queryKey: [...queryKeys.audit, pageSize],
+    queryFn: ({ pageParam }) =>
+      api<AuditEvent[]>(`/audit?limit=${pageSize}${pageParam ? `&before=${pageParam}` : ''}`),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => (last.length === pageSize ? last[last.length - 1].id : null),
+    enabled,
   })
 }
 

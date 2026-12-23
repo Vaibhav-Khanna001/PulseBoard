@@ -1,7 +1,7 @@
 // Display helpers. The API sends ISO strings and plain numbers; formatting
 // happens here, in the browser's locale and time zone.
 
-import type { Monitor } from '../api/types.ts'
+import type { Monitor, Role } from '../api/types.ts'
 
 const DASH = '—'
 
@@ -97,3 +97,5 @@ export const CHANNEL_LABELS = {
   webhook: 'Webhook',
   email: 'Email',
 } as const
+
+export const ROLE_LABEL: Record<Role, string> = { VIEWER: 'Viewer', EDITOR: 'Editor', OWNER: 'Owner' }
