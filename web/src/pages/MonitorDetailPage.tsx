@@ -255,7 +255,7 @@ function RangeTabs({ value, onChange }: { value: StatsRange; onChange: (range: S
           aria-pressed={r === value}
           onClick={() => onChange(r)}
           className={`rounded-md px-3 py-1 text-sm font-medium ${
-            r === value ? 'bg-ink text-white' : 'text-ink-muted hover:text-ink'
+            r === value ? 'bg-ink text-page' : 'text-ink-muted hover:text-ink'
           }`}
         >
           {r}
@@ -436,7 +436,7 @@ function IncidentUpdateForm({ incidentId, resolved }: { incidentId: string; reso
           {post.isPending ? 'Posting…' : 'Post update'}
         </button>
         {post.isError && (
-          <p role="alert" className="w-full text-down">
+          <p role="alert" className="w-full text-down-text">
             {errorMessage(post.error)}
           </p>
         )}

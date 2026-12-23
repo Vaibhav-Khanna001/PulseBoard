@@ -180,7 +180,7 @@ export function MonitorForm({
       onClick={(e) => {
         if (e.target === dialogRef.current) onClose() // click on the backdrop
       }}
-      className="m-auto w-full max-w-lg rounded-2xl bg-surface p-0 text-ink shadow-xl backdrop:bg-black/40"
+      className="m-auto w-full max-w-lg rounded-2xl bg-surface p-0 text-ink shadow-xl backdrop:bg-[#000]/40"
     >
       <form noValidate onSubmit={submit} className="space-y-5 p-6">
         <div>

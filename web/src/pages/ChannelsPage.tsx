@@ -138,7 +138,7 @@ function ChannelItem({ channel: c }: { channel: Channel }) {
         </p>
       )}
       {(test.error ?? remove.error) && (
-        <p role="alert" className="text-sm text-down">
+        <p role="alert" className="text-sm text-down-text">
           {errorMessage(test.error ?? remove.error)}
         </p>
       )}
@@ -222,7 +222,7 @@ function ChannelForm({ onDone }: { onDone: (created?: CreatedChannel) => void })
         </div>
       </fieldset>
       {create.isError && (
-        <p role="alert" className="text-sm text-down">
+        <p role="alert" className="text-sm text-down-text">
           {errorMessage(create.error)}
         </p>
       )}

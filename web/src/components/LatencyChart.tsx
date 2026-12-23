@@ -2,10 +2,10 @@ import { CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis, type TooltipCont
 import type { SeriesPoint, StatsRange } from '../api/types.ts'
 import { formatMs, formatPct } from '../lib/format.ts'
 
-// Chart ink comes from the design tokens in index.css.
-const GRID = '#e7e7e7'
-const AXIS_TEXT = '#666666'
-const CROSSHAIR = '#c2c2c2'
+// Chart ink comes from the design tokens in index.css, so it follows the theme.
+const GRID = 'var(--color-hairline)'
+const AXIS_TEXT = 'var(--color-ink-muted)'
+const CROSSHAIR = 'var(--color-axis)'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -21,13 +21,13 @@ const BUCKET_MS: Record<StatsRange, number> = { '1h': 60_000, '24h': HOUR / 4, '
 
 /**
  * Percentiles are ordered, so they share one hue, light to dark (an ordinal
- * ramp, validated: the light end still clears 2:1 on the white surface).
+ * ramp, validated in both themes: the faint end still clears 2:1 on the surface).
  */
 const PERCENTILES = [
   // dy: p99 >= p95 >= p50, so fixed offsets keep the end labels at least 12 px apart.
-  { key: 'p50Ms', label: 'p50', name: 'Median (p50)', color: '#84b9f3', dy: 16 },
-  { key: 'p95Ms', label: 'p95', name: '95th percentile', color: '#257de0', dy: 4 },
-  { key: 'p99Ms', label: 'p99', name: '99th percentile', color: '#0f4a96', dy: -8 },
+  { key: 'p50Ms', label: 'p50', name: 'Median (p50)', color: 'var(--color-p50)', dy: 16 },
+  { key: 'p95Ms', label: 'p95', name: '95th percentile', color: 'var(--color-p95)', dy: 4 },
+  { key: 'p99Ms', label: 'p99', name: '99th percentile', color: 'var(--color-p99)', dy: -8 },
 ] as const
 
 interface Point {
@@ -135,7 +135,7 @@ export function LatencyChart({ series, range, now }: { series: SeriesPoint[]; ra
             stroke={p.color}
             strokeWidth={2}
             dot={false}
-            activeDot={{ r: 4, stroke: '#ffffff', strokeWidth: 2, fill: p.color }}
+            activeDot={{ r: 4, stroke: 'var(--color-surface)', strokeWidth: 2, fill: p.color }}
             isAnimationActive={false}
             // Direct label at the end of each line, on the latest bucket only.
             label={({ index, x, y }: { index?: number; x?: number | string; y?: number | string }) =>

@@ -4,6 +4,7 @@ import { statusToast, useLiveEvents, useLiveMode } from '../api/live.ts'
 import { AdminMenu } from './AdminMenu.tsx'
 import { Logo } from './Logo.tsx'
 import { toast } from '../lib/toast.ts'
+import { ThemeToggle } from './ThemeToggle.tsx'
 import { Toaster } from './Toaster.tsx'
 import { WakeUpNotice } from './WakeUpNotice.tsx'
 
@@ -48,6 +49,7 @@ export function AppLayout() {
               <span className={`size-1.5 rounded-full ${reachable ? 'bg-up' : 'animate-pulse bg-down'}`} aria-hidden="true" />
               {!reachable ? 'Reconnecting to the API…' : live ? 'Live' : `Refreshes every ${REFRESH_MS / 1000}s`}
             </p>
+            <ThemeToggle />
             <AdminMenu />
           </div>
         </div>

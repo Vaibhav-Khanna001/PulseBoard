@@ -192,7 +192,7 @@ function MaintenanceForm({ onDone }: { onDone: () => void }) {
         </div>
       </fieldset>
       {create.isError && (
-        <p role="alert" className="text-sm text-down">
+        <p role="alert" className="text-sm text-down-text">
           {errorMessage(create.error)}
         </p>
       )}

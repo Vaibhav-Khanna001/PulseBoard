@@ -16,6 +16,8 @@
   --color-up: #0aac23;
   --color-up-text: #006c10;
   --color-down: #dc3c3d;
+  /* Red for text: the status red is under 4.5:1 on the dark surface. */
+  --color-down-text: #dc3c3d;
   --color-warning: #fbb315;
   --color-serious: #f18a59;
   --color-maintenance: #2370cd;
@@ -23,11 +25,38 @@
   --color-no-data: #e7e7e7;
 
   --color-series: #257de0;
+  /* Latency percentiles: an ordinal blue ramp, light to dark (validated). */
+  --color-p50: #84b9f3;
+  --color-p95: #257de0;
+  --color-p99: #0f4a96;
 }
 
 @layer base {
   html {
     color-scheme: light;
+  }
+
+  /*
+   * Dark theme: its own steps, chosen for the #191919 surface, not an inverted
+   * light theme. Status fills stay fixed. The percentile ramp runs dark to
+   * light here so the faint end still clears 2:1 (validated).
+   * Overriding black turns every border-black/N hairline light.
+   */
+  html.dark {
+    color-scheme: dark;
+    --color-page: #101010;
+    --color-surface: #191919;
+    --color-ink: #efefef;
+    --color-ink-muted: #9c9c9c;
+    --color-hairline: #2e2e2e;
+    --color-axis: #4d4d4d;
+    --color-no-data: #2e2e2e;
+    --color-black: #ffffff;
+    --color-down-text: #eb6263;
+    --color-series: #338ced;
+    --color-p50: #1757ac;
+    --color-p95: #338ced;
+    --color-p99: #9dc8f7;
   }
 
   body {

@@ -60,7 +60,7 @@ export function AdminMenu() {
             className={inputClass}
           />
           {login.error && (
-            <p role="alert" className="mt-2 text-sm text-down">
+            <p role="alert" className="mt-2 text-sm text-down-text">
               {errorMessage(login.error)}
             </p>
           )}

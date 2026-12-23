@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { useLiveEvents } from '../api/live.ts'
 import { Logo } from './Logo.tsx'
+import { ThemeToggle } from './ThemeToggle.tsx'
 
 /** Header and footer shared by the public pages: no operator navigation, so they can be shared as-is. */
 export function StatusShell({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
@@ -18,8 +19,9 @@ export function StatusShell({ title, aside, children }: { title: string; aside?:
           {aside}
         </header>
         <main className="mt-8 space-y-6">{children}</main>
-        <footer className="mt-10 text-center text-xs text-ink-muted">
-          Powered by PulseBoard · checks run continuously; this page updates live
+        <footer className="mt-10 flex flex-wrap items-center justify-center gap-x-2 text-xs text-ink-muted">
+          Powered by PulseBoard · checks run continuously; this page updates live ·
+          <ThemeToggle />
         </footer>
       </div>
     </div>
