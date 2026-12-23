@@ -31,7 +31,7 @@
 PulseBoard checks your websites and APIs on a schedule and records their response times. It detects outages automatically and publishes a status page you can share with your customers.
 
 <p align="center">
-  <img src="docs/dashboard.png" alt="PulseBoard dashboard: summary counts and four monitors, each with a status badge, 24-hour uptime, last response time and a bar of its last 30 checks" width="900" />
+  <img src="docs/dashboard.png" alt="PulseBoard dashboard: Up, Degraded, Down and Paused counts, search and filters, and monitors grouped into sections, each with a status badge, 24-hour uptime, last response time and a bar of its last 30 checks" width="900" />
 </p>
 
 ## The problem
@@ -63,7 +63,7 @@ Small teams usually learn that their site is down from a customer. Hosted monito
 
 | Monitor detail | Public status page |
 |---|---|
-| <img src="docs/monitor-detail.png" alt="Monitor detail page: uptime, average and p95 latency tiles, a response-time chart with the p95 line, and the incident history" /> | <img src="docs/status-page.png" alt="Public status page: an 'All systems operational' banner and an uptime bar of the last 60 checks for each public service" /> |
+| <img src="docs/monitor-detail.png" alt="Monitor detail page: uptime, average and p95 latency tiles, a response-time chart with the p95 line, and the incident history" /> | <img src="docs/status-page.png" alt="Public status page: a partial outage banner, a scheduled maintenance notice, and services grouped into sections, each with its 90-day uptime and a bar of daily uptime" /> |
 | Uptime, average and p95 latency, a response-time chart over 1 h, 24 h or 7 d, and every incident with its duration and cause. | What customers see: an overall banner and the last 60 checks per service. Internal URLs and private monitors never appear. |
 
 ## Quick start
