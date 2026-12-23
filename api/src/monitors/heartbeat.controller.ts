@@ -1,6 +1,6 @@
 import { Controller, Get, HttpCode, NotFoundException, Param, Post } from '@nestjs/common';
 import { ApiNotFoundResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
-import { PublicWrite } from '../auth/admin.guard.js';
+import { PublicWrite } from '../auth/auth.guard.js';
 import { MonitorsService } from './monitors.service.js';
 
 /** Tokens are 32 base64url characters; anything else is rejected without a query. */

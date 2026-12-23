@@ -19,7 +19,7 @@ import {
 } from '@nestjs/swagger';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { AlertDeliveryDto } from '../alerts/dto/alert-delivery.dto.js';
-import { AdminOnly } from '../auth/admin.guard.js';
+import { MinRole } from '../auth/auth.guard.js';
 import { ChannelsService, targetHint } from './channels.service.js';
 import { ChannelDto, CreatedChannelDto } from './dto/channel.dto.js';
 import { CreateChannelDto } from './dto/create-channel.dto.js';
@@ -32,9 +32,9 @@ export class ChannelsController {
     private readonly alerts: AlertsService,
   ) {}
 
-  /** Admin only: where alerts go is internal, even with the URLs hidden. */
+  /** Team only: where alerts go is internal, even with the URLs hidden. */
   @Get()
-  @AdminOnly()
+  @MinRole('VIEWER')
   @ApiOkResponse({ type: [ChannelDto] })
   list(): Promise<ChannelDto[]> {
     return this.channels.list();
