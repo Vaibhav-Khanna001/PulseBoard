@@ -18,6 +18,10 @@ export const MAX_IN_FLIGHT = 200;
  *
  * A tick starts its checks and returns without waiting for them, so one slow
  * endpoint (up to its 30 s timeout) never delays the checks of other monitors.
+ *
+ * Throughput is bounded by MAX_IN_FLIGHT and how fast checks finish, not by the
+ * tick: a tick keeps claiming while full batches come back, and while there is a
+ * backlog each finished check frees room that is refilled at once.
  */
 @Injectable()
 export class SchedulerService implements OnApplicationShutdown {
@@ -25,6 +29,9 @@ export class SchedulerService implements OnApplicationShutdown {
   /** Checks started by this replica that have not finished yet, by monitor id. */
   private readonly inFlight = new Map<string, Promise<void>>();
   private claiming = false;
+  /** The last claim came back full, so more monitors are probably due. */
+  private backlog = false;
+  private stopping = false;
 
   constructor(
     private readonly monitors: MonitorsService,
@@ -34,22 +41,29 @@ export class SchedulerService implements OnApplicationShutdown {
   @Interval(TICK_MS)
   async tick(): Promise<void> {
     // Only the claim itself is serialised; the checks run in the background.
-    if (this.claiming) return;
+    if (this.claiming || this.stopping) return;
     this.claiming = true;
     try {
-      const capacity = MAX_IN_FLIGHT - this.inFlight.size;
-      if (capacity <= 0) {
+      if (this.inFlight.size >= MAX_IN_FLIGHT) {
         this.logger.warn(`${this.inFlight.size} checks still running; skipping this tick`);
         return;
       }
-
-      const ids = await this.monitors.claimDue(Math.min(BATCH_SIZE, capacity));
-      for (const id of ids) {
-        // The previous check of this monitor is still running (the endpoint is slower
-        // than the monitor's interval). Skip it rather than check it twice at once.
-        if (this.inFlight.has(id)) continue;
-        this.inFlight.set(id, this.run(id));
-      }
+      let limit: number;
+      do {
+        limit = Math.min(BATCH_SIZE, MAX_IN_FLIGHT - this.inFlight.size);
+        if (limit <= 0) break;
+        const ids = await this.monitors.claimDue(limit);
+        let started = 0;
+        for (const id of ids) {
+          // The previous check of this monitor is still running (the endpoint is slower
+          // than the monitor's interval). Skip it rather than check it twice at once.
+          if (this.inFlight.has(id)) continue;
+          this.inFlight.set(id, this.run(id));
+          started++;
+        }
+        // Only a full batch of new work suggests more is waiting.
+        this.backlog = ids.length >= limit && started > 0;
+      } while (this.backlog && !this.stopping);
     } catch (err) {
       // A failed claim (e.g. database briefly unavailable) must not crash the app.
       this.logger.error(`Scheduler tick failed: ${String(err)}`);
@@ -60,6 +74,7 @@ export class SchedulerService implements OnApplicationShutdown {
 
   /** Waits for running checks, so a deploy does not cut them off halfway. */
   async onApplicationShutdown(): Promise<void> {
+    this.stopping = true;
     await Promise.allSettled(this.inFlight.values());
   }
 
@@ -70,6 +85,8 @@ export class SchedulerService implements OnApplicationShutdown {
       this.logger.error(`Recording check for monitor ${id} failed: ${String(err)}`);
     } finally {
       this.inFlight.delete(id);
+      // Refill in batches rather than one claim query per finished check.
+      if (this.backlog && MAX_IN_FLIGHT - this.inFlight.size >= BATCH_SIZE) void this.tick();
     }
   }
 }

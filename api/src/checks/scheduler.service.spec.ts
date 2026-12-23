@@ -116,4 +116,60 @@ describe('SchedulerService', () => {
     await shutdown;
     expect(finished).toBe(true);
   });
+
+  it('keeps claiming in one tick while full batches come back', async () => {
+    const batch = (from: number, n: number) => Array.from({ length: n }, (_, i) => `m${from + i}`);
+    claimDue
+      .mockResolvedValueOnce(batch(0, BATCH_SIZE))
+      .mockResolvedValueOnce(batch(BATCH_SIZE, BATCH_SIZE))
+      .mockResolvedValueOnce(batch(2 * BATCH_SIZE, 7));
+
+    await scheduler.tick();
+
+    expect(claimDue).toHaveBeenCalledTimes(3);
+    expect(runAndRecord).toHaveBeenCalledTimes(2 * BATCH_SIZE + 7);
+  });
+
+  it('refills freed slots during a backlog without waiting for the next tick', async () => {
+    let next = 0;
+    claimDue.mockImplementation((limit: number) =>
+      Promise.resolve(Array.from({ length: limit }, () => `m${next++}`)),
+    );
+
+    await scheduler.tick(); // fills every slot; more are due
+    expect(runAndRecord).toHaveBeenCalledTimes(MAX_IN_FLIGHT);
+
+    for (let i = 0; i < BATCH_SIZE; i++) checks.get(`m${i}`)?.resolve();
+    await flush();
+    await flush();
+
+    expect(runAndRecord).toHaveBeenCalledTimes(MAX_IN_FLIGHT + BATCH_SIZE);
+  });
+
+  it('stops claiming when a batch holds only monitors that are already running', async () => {
+    claimDue.mockImplementation((limit: number) =>
+      Promise.resolve(Array.from({ length: limit }, (_, i) => `m${i}`)),
+    );
+
+    await scheduler.tick(); // would loop forever if repeats counted as new work
+
+    expect(claimDue).toHaveBeenCalledTimes(2);
+    expect(runAndRecord).toHaveBeenCalledTimes(BATCH_SIZE);
+  });
+
+  it('starts no new checks once shutdown has begun', async () => {
+    let next = 0;
+    claimDue.mockImplementation((limit: number) =>
+      Promise.resolve(Array.from({ length: limit }, () => `m${next++}`)),
+    );
+    await scheduler.tick();
+    const started = runAndRecord.mock.calls.length;
+
+    const shutdown = scheduler.onApplicationShutdown();
+    for (const check of checks.values()) check.resolve();
+    await shutdown;
+    await scheduler.tick();
+
+    expect(runAndRecord).toHaveBeenCalledTimes(started);
+  });
 });
