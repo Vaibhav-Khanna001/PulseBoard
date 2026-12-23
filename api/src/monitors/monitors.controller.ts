@@ -20,6 +20,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { Audit } from '../audit/audit.interceptor.js';
 import { MinRole } from '../auth/auth.guard.js';
 import { CreateMonitorDto } from './dto/create-monitor.dto.js';
 import { MonitorListItemDto } from './dto/monitor-list-item.dto.js';
@@ -42,6 +43,7 @@ export class MonitorsController {
   }
 
   @Post()
+  @Audit('monitor.created')
   @ApiCreatedResponse({ type: Monitor })
   create(@Body() dto: CreateMonitorDto): Promise<Monitor> {
     return this.monitors.create(dto);
@@ -69,6 +71,10 @@ export class MonitorsController {
 
   /** Partial update. `isActive: false` pauses the monitor; `true` resumes it. */
   @Patch(':id')
+  @Audit((req) => {
+    const { isActive } = req.body as { isActive?: boolean };
+    return isActive === false ? 'monitor.paused' : isActive ? 'monitor.resumed' : 'monitor.updated';
+  })
   @ApiOkResponse({ type: Monitor })
   @ApiNotFoundResponse({ description: 'Monitor not found' })
   update(
@@ -80,6 +86,7 @@ export class MonitorsController {
 
   /** Deletes the monitor with its check history and incidents. */
   @Delete(':id')
+  @Audit('monitor.deleted', { entity: Monitor })
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({ description: 'Deleted' })
   @ApiNotFoundResponse({ description: 'Monitor not found' })

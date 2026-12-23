@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { SnakeNamingStrategy } from 'typeorm-naming-strategies';
 import { AlertOutbox } from './alerts/alert-outbox.entity.js';
+import { AuditEvent } from './audit/audit-event.entity.js';
 import { NotificationChannel } from './channels/notification-channel.entity.js';
 import { CheckResult } from './checks/check-result.entity.js';
 import { IncidentUpdate } from './incidents/incident-update.entity.js';
@@ -32,6 +33,7 @@ export default new DataSource({
     AlertOutbox,
     User,
     Invite,
+    AuditEvent,
   ],
   migrations,
 });

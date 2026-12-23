@@ -20,6 +20,8 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Request } from 'express';
+import { Audit } from '../audit/audit.interceptor.js';
+import { AuditService } from '../audit/audit.service.js';
 import { MinRole, PublicWrite } from '../auth/auth.guard.js';
 import { AuthService } from '../auth/auth.service.js';
 import { LoginResponseDto } from '../auth/dto/login.dto.js';
@@ -32,6 +34,8 @@ import {
   UpdateUserDto,
   UserDto,
 } from './dto/users.dto.js';
+import { Invite } from './invite.entity.js';
+import { User } from './user.entity.js';
 import { UsersService } from './users.service.js';
 
 @ApiTags('team')
@@ -40,6 +44,7 @@ export class UsersController {
   constructor(
     private readonly users: UsersService,
     private readonly auth: AuthService,
+    private readonly audit: AuditService,
   ) {}
 
   @Get('users')
@@ -50,6 +55,7 @@ export class UsersController {
   }
 
   @Patch('users/:id')
+  @Audit('user.role_changed', { detail: (req) => (req.body as { role?: string }).role })
   @MinRole('OWNER')
   @ApiOkResponse({ type: UserDto })
   @ApiConflictResponse({ description: 'Would leave the team without an owner' })
@@ -58,6 +64,7 @@ export class UsersController {
   }
 
   @Delete('users/:id')
+  @Audit('user.removed', { entity: User })
   @MinRole('OWNER')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({ description: 'Removed; their sessions end at once' })
@@ -75,6 +82,7 @@ export class UsersController {
 
   /** The token is in the response only here: share the link /invite/<token>. */
   @Post('invites')
+  @Audit('invite.created', { detail: (req) => (req.body as { role?: string }).role })
   @MinRole('OWNER')
   @ApiCreatedResponse({ type: CreatedInviteDto })
   @ApiConflictResponse({ description: 'That email already has an account' })
@@ -83,6 +91,7 @@ export class UsersController {
   }
 
   @Delete('invites/:id')
+  @Audit('invite.revoked', { entity: Invite })
   @MinRole('OWNER')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({ description: 'Revoked' })
@@ -108,6 +117,14 @@ export class UsersController {
     @Body() dto: AcceptInviteDto,
   ): Promise<LoginResponseDto> {
     const user = await this.users.accept(token, dto.name, dto.password);
-    return this.auth.login(user.email, dto.password);
+    const session = await this.auth.login(user.email, dto.password);
+    await this.audit.record({
+      actor: session.user,
+      action: 'invite.accepted',
+      targetId: user.id,
+      targetName: user.name,
+      detail: user.role,
+    });
+    return session;
   }
 }

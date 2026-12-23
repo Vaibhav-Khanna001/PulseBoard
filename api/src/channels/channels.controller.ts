@@ -19,10 +19,12 @@ import {
 } from '@nestjs/swagger';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { AlertDeliveryDto } from '../alerts/dto/alert-delivery.dto.js';
+import { Audit } from '../audit/audit.interceptor.js';
 import { MinRole } from '../auth/auth.guard.js';
 import { ChannelsService, targetHint } from './channels.service.js';
 import { ChannelDto, CreatedChannelDto } from './dto/channel.dto.js';
 import { CreateChannelDto } from './dto/create-channel.dto.js';
+import { NotificationChannel } from './notification-channel.entity.js';
 
 @ApiTags('channels')
 @Controller('channels')
@@ -41,6 +43,7 @@ export class ChannelsController {
   }
 
   @Post()
+  @Audit('channel.created')
   @ApiCreatedResponse({ type: CreatedChannelDto })
   @ApiBadRequestResponse({ description: 'Invalid name, type, target or events' })
   create(@Body() dto: CreateChannelDto): Promise<CreatedChannelDto> {
@@ -48,6 +51,7 @@ export class ChannelsController {
   }
 
   @Delete(':id')
+  @Audit('channel.deleted', { entity: NotificationChannel })
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({ description: 'Deleted; its monitors no longer alert here' })
   @ApiNotFoundResponse({ description: 'Channel not found' })

@@ -5,6 +5,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { runsJobs } from './app-role.js';
+import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ChannelsModule } from './channels/channels.module.js';
 import { ChecksModule } from './checks/checks.module.js';
@@ -55,6 +56,7 @@ import { UsersModule } from './users/users.module.js';
     ChannelsModule,
     EventsModule,
     UsersModule,
+    AuditModule,
 
     // Simulated services and seed data, only when DEMO_MODE=true.
     ConditionalModule.registerWhen(DemoModule, (env) => env.DEMO_MODE === 'true'),
