@@ -3,18 +3,22 @@ import type { Page } from '@playwright/test'
 
 // Needs the stack's admin password; skipped when it is not provided.
 const password = process.env.E2E_ADMIN_PASSWORD
+// The owner the server creates from ADMIN_PASSWORD (ADMIN_EMAIL, or this default).
+const ownerEmail = process.env.E2E_ADMIN_EMAIL ?? 'admin@pulseboard.local'
 test.skip(!password, 'set E2E_ADMIN_PASSWORD to run the admin tests')
 
-async function logIn(page: Page, pass: string) {
-  await page.getByRole('button', { name: 'Admin login' }).click()
-  await page.locator('#admin-password').fill(pass)
-  await page.getByRole('button', { name: 'Log in', exact: true }).click()
+async function logIn(page: Page, pass: string, email = ownerEmail) {
+  await page.locator('header').getByRole('button', { name: 'Log in' }).click()
+  const form = page.getByRole('form', { name: 'Log in' })
+  await form.getByLabel('Email').fill(email)
+  await form.getByLabel('Password').fill(pass)
+  await form.getByRole('button', { name: 'Log in' }).click()
 }
 
 test('a wrong password is refused', async ({ page }) => {
   await page.goto('/')
   await logIn(page, 'definitely-not-the-password')
-  await expect(page.getByText('Wrong password')).toBeVisible()
+  await expect(page.getByText('Wrong email or password')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add monitor' })).toHaveCount(0)
 })
 
@@ -173,4 +177,51 @@ test('admin adds a webhook channel, links it to a monitor and removes both', asy
   await page.goto('/channels')
   await page.locator(`[data-channel="${channel}"]`).getByRole('button', { name: 'Delete' }).click()
   await expect(page.locator(`[data-channel="${channel}"]`)).toHaveCount(0)
+})
+
+test('the owner invites an editor, who joins, makes a change and shows up in the audit log', async ({ page, browser }) => {
+  const stamp = Date.now()
+  const email = `e2e-${stamp}@example.com`
+  const monitorName = `e2e audited ${stamp}`
+  await page.goto('/team')
+  await logIn(page, password!)
+  await page.getByLabel('Invite by email').fill(email)
+  await page.getByLabel('Role', { exact: true }).selectOption('EDITOR')
+  await page.getByRole('button', { name: 'Create invite link' }).click()
+  const link = (await page.locator('[data-invite-link]').textContent())!.trim()
+  expect(link).toMatch(/\/invite\/[\w-]{43}$/)
+
+  // The invitee, in a separate browser session with no login.
+  const invitee = await (await browser.newContext()).newPage()
+  await invitee.goto(link)
+  await expect(invitee.getByText(`You were invited as editor with ${email}.`)).toBeVisible()
+  await invitee.getByLabel('Your name').fill('Erin Editor')
+  await invitee.getByLabel('Password').fill('a long enough password')
+  await invitee.getByRole('button', { name: 'Create account' }).click()
+  await expect(invitee.getByRole('heading', { name: 'Monitors' })).toBeVisible()
+  await expect(invitee.locator('header')).toContainText('Erin Editor')
+  await invitee.getByRole('button', { name: 'Add monitor' }).click()
+  await invitee.getByLabel('Name').fill(monitorName)
+  await invitee.getByLabel('URL').fill('https://example.com')
+  await invitee.getByRole('button', { name: 'Create monitor' }).click()
+  await expect(invitee.getByRole('link', { name: new RegExp(monitorName) })).toBeVisible()
+  // An editor sees the team but cannot manage it.
+  await invitee.goto('/team')
+  await expect(invitee.locator(`[data-member="${email}"]`)).toContainText('Editor')
+  await expect(invitee.getByRole('button', { name: 'Create invite link' })).toHaveCount(0)
+
+  await page.goto('/audit')
+  await expect(page.getByText(`Erin Editor created monitor ${monitorName}`)).toBeVisible()
+  await expect(page.getByText('Erin Editor joined as editor')).toBeVisible()
+
+  // Clean up: the owner removes the monitor and the person.
+  await page.goto('/')
+  await page.getByRole('link', { name: new RegExp(monitorName) }).click()
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.getByRole('button', { name: 'Delete' }).click()
+  await expect(page.getByRole('heading', { name: 'Monitors' })).toBeVisible()
+  await page.goto('/team')
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.locator(`[data-member="${email}"]`).getByRole('button', { name: 'Remove' }).click()
+  await expect(page.locator(`[data-member="${email}"]`)).toHaveCount(0)
 })

@@ -6,7 +6,7 @@ test('dashboard lists the demo monitors, read-only', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Monitors' })).toBeVisible()
   await expect(page.getByRole('link', { name: /Payments API \(demo\)/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Admin login' })).toBeVisible()
+  await expect(page.locator('header').getByRole('button', { name: 'Log in' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add monitor' })).toHaveCount(0)
 })
 
