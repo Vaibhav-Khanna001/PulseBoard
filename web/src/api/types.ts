@@ -42,8 +42,38 @@ export interface Slo {
   alertLevel: SloAlertLevel
 }
 
-/** Which kind of webhook receives a monitor's alerts. */
-export type AlertChannel = 'slack' | 'discord' | 'webhook'
+export const CHANNEL_TYPES = ['slack', 'discord', 'teams', 'webhook', 'email'] as const
+export type ChannelType = (typeof CHANNEL_TYPES)[number]
+
+export const ALERT_EVENT_GROUPS = ['incident', 'degraded', 'slo'] as const
+export type AlertEventGroup = (typeof ALERT_EVENT_GROUPS)[number]
+
+/** A channel as a monitor lists it. */
+export interface MonitorChannel {
+  id: string
+  name: string
+  type: ChannelType
+  events: AlertEventGroup[]
+}
+
+/** GET /channels: the target (it contains a secret) is write-only; targetHint says where it points. */
+export interface Channel extends MonitorChannel {
+  targetHint: string
+  monitorCount: number
+  createdAt: string
+}
+
+export interface ChannelInput {
+  name: string
+  type: ChannelType
+  target: string
+  events: AlertEventGroup[]
+}
+
+/** POST /channels: a webhook channel's signing secret is shown once, here. */
+export interface CreatedChannel extends Channel {
+  signingSecret: string | null
+}
 
 export interface Monitor {
   id: string
@@ -73,8 +103,8 @@ export interface Monitor {
   sloAlertLevel: SloAlertLevel
   isActive: boolean
   isPublic: boolean
-  /** The webhook URL itself is write-only (it contains a secret); this says where alerts go. */
-  alertChannel: AlertChannel | null
+  /** Where this monitor's alerts go. */
+  channels: MonitorChannel[]
   status: MonitorStatus
   consecutiveFailures: number
   nextCheckAt: string
@@ -233,14 +263,14 @@ export interface MonitorInput {
   degradedThresholdMs: number | null
   sloTarget: number | null
   isPublic: boolean
-  /** Omit to keep the saved webhook; null removes it. */
-  webhookUrl?: string | null
+  /** Omit to keep the linked channels. */
+  channelIds?: string[]
 }
 
-/** POST /monitors/:id/alerts/test */
+/** POST /channels/:id/test */
 export interface AlertDelivery {
   delivered: boolean
-  channel: AlertChannel
+  channel: ChannelType
   statusCode: number | null
   error: string | null
   attempts: number

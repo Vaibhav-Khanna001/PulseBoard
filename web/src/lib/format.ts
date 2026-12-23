@@ -90,9 +90,10 @@ export function hostOf(url: string): string {
   }
 }
 
-const ALERT_CHANNEL_LABELS = { slack: 'Slack', discord: 'Discord', webhook: 'a webhook' } as const
-
-/** Where alerts go, for "alerts to …": "Slack", "Discord" or "a webhook". */
-export function alertChannelLabel(channel: keyof typeof ALERT_CHANNEL_LABELS): string {
-  return ALERT_CHANNEL_LABELS[channel]
-}
+export const CHANNEL_LABELS = {
+  slack: 'Slack',
+  discord: 'Discord',
+  teams: 'Microsoft Teams',
+  webhook: 'Webhook',
+  email: 'Email',
+} as const

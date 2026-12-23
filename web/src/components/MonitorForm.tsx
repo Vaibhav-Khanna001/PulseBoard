@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { ApiError } from '../api/client.ts'
-import { useCreateMonitor, useUpdateMonitor } from '../api/hooks.ts'
+import { useChannels, useCreateMonitor, useUpdateMonitor } from '../api/hooks.ts'
 import {
   DNS_RECORD_TYPES,
   MONITOR_METHODS,
@@ -11,7 +12,7 @@ import {
   type MonitorMethod,
   type MonitorType,
 } from '../api/types.ts'
-import { alertChannelLabel } from '../lib/format.ts'
+import { CHANNEL_LABELS } from '../lib/format.ts'
 import { inputClass, primaryButton, secondaryButton } from '../lib/styles.ts'
 
 /** Label in the type picker, and how the target field is asked for. */
@@ -46,9 +47,7 @@ interface FormValues {
   degradedThresholdMs: string
   sloTarget: string
   isPublic: boolean
-  /** A new webhook URL; blank keeps the saved one when editing. */
-  webhookUrl: string
-  removeWebhook: boolean
+  channelIds: string[]
 }
 
 const DEFAULTS: FormValues = {
@@ -70,8 +69,7 @@ const DEFAULTS: FormValues = {
   degradedThresholdMs: '',
   sloTarget: '',
   isPublic: true,
-  webhookUrl: '',
-  removeWebhook: false,
+  channelIds: [],
 }
 
 function fromMonitor(m: Monitor): FormValues {
@@ -94,14 +92,11 @@ function fromMonitor(m: Monitor): FormValues {
     degradedThresholdMs: m.degradedThresholdMs === null ? '' : String(m.degradedThresholdMs),
     sloTarget: m.sloTarget === null ? '' : String(m.sloTarget),
     isPublic: m.isPublic,
-    // The API never returns the saved URL (it contains a secret), so the field starts blank.
-    webhookUrl: '',
-    removeWebhook: false,
+    channelIds: m.channels.map((c) => c.id),
   }
 }
 
 function toInput(v: FormValues): MonitorInput {
-  const webhookUrl = v.webhookUrl.trim()
   return {
     name: v.name,
     type: v.type,
@@ -122,8 +117,7 @@ function toInput(v: FormValues): MonitorInput {
       v.type === 'HEARTBEAT' || v.degradedThresholdMs.trim() === '' ? null : Number(v.degradedThresholdMs),
     sloTarget: v.sloTarget.trim() === '' ? null : Number(v.sloTarget),
     isPublic: v.isPublic,
-    // A new URL replaces the saved one; "turn off" sends null; otherwise leave it as it is.
-    ...(webhookUrl ? { webhookUrl } : v.removeWebhook ? { webhookUrl: null } : {}),
+    channelIds: v.channelIds,
   }
 }
 
@@ -423,13 +417,7 @@ export function MonitorForm({
           Show on the public status page
         </label>
 
-        <WebhookField
-          savedChannel={monitor?.alertChannel ?? null}
-          value={values.webhookUrl}
-          remove={values.removeWebhook}
-          onChange={(v) => set('webhookUrl', v)}
-          onRemoveChange={(v) => set('removeWebhook', v)}
-        />
+        <ChannelPicker selected={values.channelIds} onChange={(ids) => set('channelIds', ids)} />
 
         <div className="flex justify-end gap-2 border-t border-black/10 pt-4">
           <button type="button" onClick={onClose} className={secondaryButton}>
@@ -444,61 +432,40 @@ export function MonitorForm({
   )
 }
 
-function WebhookField({
-  savedChannel,
-  value,
-  remove,
-  onChange,
-  onRemoveChange,
-}: {
-  savedChannel: Monitor['alertChannel']
-  value: string
-  remove: boolean
-  onChange: (value: string) => void
-  onRemoveChange: (value: boolean) => void
-}) {
-  const hintId = useId()
+/** Which notification channels receive this monitor's alerts. */
+function ChannelPicker({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {
+  const channels = useChannels(true)
   return (
-    <div className="space-y-2 border-t border-black/10 pt-4">
-      <Field label="Alert webhook (optional)">
-        {(id) => (
-          <input
-            id={id}
-            name="webhookUrl"
-            inputMode="url"
-            autoComplete="off"
-            aria-describedby={hintId}
-            value={value}
-            disabled={remove}
-            onChange={(e) => onChange(e.target.value)}
-            placeholder={
-              savedChannel === 'webhook'
-                ? 'A webhook is saved. Paste a URL to replace it'
-                : savedChannel
-                  ? `${alertChannelLabel(savedChannel)} webhook is saved. Paste a URL to replace it`
-                  : 'https://hooks.slack.com/services/…'
-            }
-            className={inputClass}
-          />
-        )}
-      </Field>
-      <p id={hintId} className="text-xs text-ink-muted">
-        A Slack or Discord incoming webhook, or any URL that accepts JSON. PulseBoard posts to it when an incident opens and
-        when it resolves.
-      </p>
-      {savedChannel && (
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            name="removeWebhook"
-            checked={remove}
-            onChange={(e) => onRemoveChange(e.target.checked)}
-            className="size-4 accent-ink"
-          />
-          Turn off alerts for this monitor
-        </label>
+    <fieldset className="space-y-2 border-t border-black/10 pt-4">
+      <legend className="text-sm font-medium">Alerts</legend>
+      {channels.isPending ? (
+        <p className="text-xs text-ink-muted">Loading channels…</p>
+      ) : !channels.data?.length ? (
+        <p className="text-xs text-ink-muted">
+          No notification channels yet.{' '}
+          <Link to="/channels" className="underline">
+            Add one
+          </Link>{' '}
+          to get alerts in Slack, Discord, Teams, email or any webhook.
+        </p>
+      ) : (
+        <div className="grid gap-1 sm:grid-cols-2">
+          {channels.data.map((c) => (
+            <label key={c.id} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                name="channelIds"
+                value={c.id}
+                checked={selected.includes(c.id)}
+                onChange={(e) => onChange(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))}
+                className="size-4 accent-ink"
+              />
+              {c.name} <span className="text-ink-muted">· {CHANNEL_LABELS[c.type]}</span>
+            </label>
+          ))}
+        </div>
       )}
-    </div>
+    </fieldset>
   )
 }
 

@@ -12,6 +12,9 @@ import { api, ApiError } from './client.ts'
 import type {
   AlertDelivery,
   AuthInfo,
+  Channel,
+  ChannelInput,
+  CreatedChannel,
   LoginResult,
   CheckResult,
   HeartbeatInfo,
@@ -46,6 +49,7 @@ export const queryKeys = {
   status: ['status'] as const,
   history: ['status', 'incidents'] as const,
   maintenance: ['maintenance'] as const,
+  channels: ['channels'] as const,
   auth: ['auth'] as const,
 }
 
@@ -194,6 +198,7 @@ function useInvalidateAll() {
       queryClient.invalidateQueries({ queryKey: queryKeys.monitors }),
       queryClient.invalidateQueries({ queryKey: queryKeys.status }),
       queryClient.invalidateQueries({ queryKey: queryKeys.maintenance }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.channels }),
     ])
 }
 
@@ -243,10 +248,36 @@ export function useCheckNow(id: string) {
   })
 }
 
-/** Sends a test alert to the monitor's webhook and returns the delivery result. */
-export function useSendTestAlert(id: string) {
+/** Notification channels: admin only, so fetched only when the user can edit. */
+export function useChannels(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.channels,
+    queryFn: () => api<Channel[]>('/channels'),
+    enabled,
+  })
+}
+
+export function useCreateChannel() {
+  const invalidateAll = useInvalidateAll()
   return useMutation({
-    mutationFn: () => api<AlertDelivery>(`/monitors/${id}/alerts/test`, { method: 'POST' }),
+    mutationFn: (input: ChannelInput) =>
+      api<CreatedChannel>('/channels', { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: invalidateAll,
+  })
+}
+
+export function useDeleteChannel() {
+  const invalidateAll = useInvalidateAll()
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/channels/${id}`, { method: 'DELETE' }),
+    onSuccess: invalidateAll,
+  })
+}
+
+/** Sends a test alert through a channel and returns the delivery result. */
+export function useTestChannel(id: string) {
+  return useMutation({
+    mutationFn: () => api<AlertDelivery>(`/channels/${id}/test`, { method: 'POST' }),
   })
 }
 
