@@ -58,3 +58,9 @@ export const alertOutboxPending = new Gauge({
   labelNames: ['measure'] as const,
   registers: [registry],
 });
+
+export const sseClients = new Gauge({
+  name: 'pulseboard_sse_clients',
+  help: 'Browsers connected to /api/events on this replica',
+  registers: [registry],
+});

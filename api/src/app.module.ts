@@ -10,6 +10,7 @@ import { ChannelsModule } from './channels/channels.module.js';
 import { ChecksModule } from './checks/checks.module.js';
 import { createDataSource, typeOrmOptions } from './database.config.js';
 import { DemoModule } from './demo/demo.module.js';
+import { EventsModule } from './events/events.module.js';
 import { HealthModule } from './health/health.module.js';
 import { IncidentsModule } from './incidents/incidents.module.js';
 import { MaintenanceModule } from './maintenance/maintenance.module.js';
@@ -51,6 +52,7 @@ import { StatsModule } from './stats/stats.module.js';
     SloModule,
     MaintenanceModule,
     ChannelsModule,
+    EventsModule,
 
     // Simulated services and seed data, only when DEMO_MODE=true.
     ConditionalModule.registerWhen(DemoModule, (env) => env.DEMO_MODE === 'true'),
