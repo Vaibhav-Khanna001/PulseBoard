@@ -4,6 +4,7 @@ import { DataSource, IsNull, Repository } from 'typeorm';
 import type { AlertEvent } from '../alerts/alert-message.js';
 import { AlertOutboxService } from '../alerts/alert-outbox.service.js';
 import { AlertsService } from '../alerts/alerts.service.js';
+import type { AlertEventGroup } from '../channels/notification-channel.entity.js';
 import { Incident } from '../incidents/incident.entity.js';
 import { checkDuration, checksTotal } from '../metrics/metrics.js';
 import { Monitor } from '../monitors/monitor.entity.js';
@@ -52,10 +53,12 @@ export class CheckRunnerService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!locked) return null;
-      let alert: AlertEvent | null = null;
+      const alerts: { group: AlertEventGroup; event: AlertEvent }[] = [];
+      const queue = (group: AlertEventGroup, event: AlertEvent) => alerts.push({ group, event });
 
       const { certExpiresAt, ...result } = outcome;
       const check = await em.save(em.create(CheckResult, { monitorId, ...result }));
+      const now = check.checkedAt;
       const slow =
         locked.degradedThresholdMs !== null &&
         outcome.responseTimeMs !== null &&
@@ -75,7 +78,7 @@ export class CheckRunnerService {
       if (next.incident === 'OPEN') {
         const cause = outcome.error ?? 'Check failed';
         await em.insert(Incident, { monitorId, startedAt: check.checkedAt, cause });
-        alert = this.alertEvent('incident.opened', locked, cause, check.checkedAt, null);
+        queue('incident', this.alertEvent('incident.opened', locked, cause, now, null));
       } else if (next.incident === 'RESOLVE') {
         const open = await em.findOneBy(Incident, { monitorId, resolvedAt: IsNull() });
         await em.update(
@@ -85,11 +88,20 @@ export class CheckRunnerService {
         );
         if (open) {
           const { cause, startedAt } = open;
-          alert = this.alertEvent('incident.resolved', locked, cause, startedAt, check.checkedAt);
+          queue('incident', this.alertEvent('incident.resolved', locked, cause, startedAt, now));
         }
       }
 
-      const queued = alert ? await this.outbox.enqueue(em, monitorId, 'incident', alert) : 0;
+      // Slow, not down: a separate kind of alert that channels can opt out of.
+      if (next.status === 'DEGRADED' && locked.status !== 'DEGRADED') {
+        const cause = `responses took ${outcome.responseTimeMs} ms, over ${locked.degradedThresholdMs} ms`;
+        queue('degraded', this.alertEvent('degraded.started', locked, cause, now, null));
+      } else if (locked.status === 'DEGRADED' && next.status === 'UP') {
+        queue('degraded', this.alertEvent('degraded.resolved', locked, null, now, now));
+      }
+
+      let queued = 0;
+      for (const a of alerts) queued += await this.outbox.enqueue(em, monitorId, a.group, a.event);
       return { check, queued };
     });
 
@@ -102,7 +114,7 @@ export class CheckRunnerService {
   private alertEvent(
     type: AlertEvent['type'],
     monitor: Monitor,
-    cause: string,
+    cause: string | null,
     startedAt: Date,
     resolvedAt: Date | null,
   ): AlertEvent {

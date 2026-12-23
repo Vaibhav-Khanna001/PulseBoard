@@ -33,6 +33,8 @@ interface ClaimedRow {
 export class AlertOutboxService {
   private readonly logger = new Logger(AlertOutboxService.name);
   private running: Promise<number> | null = null;
+  /** Set when asked to dispatch during a batch: rows committed since may not be in it. */
+  private again = false;
 
   constructor(
     private readonly dataSource: DataSource,
@@ -73,9 +75,23 @@ export class AlertOutboxService {
     }
   }
 
-  /** Sends one batch of due alerts and returns how many were attempted. One batch at a time. */
+  /**
+   * Sends due alerts and returns how many were attempted. One run at a time: a
+   * call during a run makes it go round once more, then shares its result.
+   */
   dispatch(limit = 50): Promise<number> {
-    this.running ??= this.dispatchBatch(limit).finally(() => (this.running = null));
+    if (this.running) {
+      this.again = true;
+      return this.running;
+    }
+    this.running = (async () => {
+      let attempted = 0;
+      do {
+        this.again = false;
+        attempted += await this.dispatchBatch(limit);
+      } while (this.again);
+      return attempted;
+    })().finally(() => (this.running = null));
     return this.running;
   }
 

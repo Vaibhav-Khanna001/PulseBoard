@@ -186,3 +186,30 @@ describe('buildEmail', () => {
     ]);
   });
 });
+
+describe('degraded alerts', () => {
+  const slow: AlertEvent = {
+    ...opened,
+    type: 'degraded.started',
+    cause: 'responses took 1840 ms, over 1000 ms',
+  };
+
+  it('says the monitor is slow, and when it is normal again', () => {
+    expect(summary(slow)).toBe('Payments API is slow: responses took 1840 ms, over 1000 ms');
+    expect(summary({ ...slow, type: 'degraded.resolved', cause: null })).toBe(
+      'Payments API is responding normally again',
+    );
+  });
+
+  it('is amber in Discord and Teams, and not an incident in plain webhooks', () => {
+    expect(buildPayload('discord', slow).embeds).toEqual([
+      expect.objectContaining({ color: 0xd97706, title: expect.stringMatching(/^🟡 /) }),
+    ]);
+    const body = buildPayload('webhook', slow);
+    expect(body).toMatchObject({
+      event: 'degraded.started',
+      degraded: { cause: slow.cause, at: '2026-01-01T10:00:00.000Z' },
+    });
+    expect(body).not.toHaveProperty('incident');
+  });
+});

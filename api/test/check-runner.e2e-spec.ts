@@ -236,7 +236,14 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
   });
 
   it('marks a slow monitor DEGRADED without an incident, and UP again when fast', async () => {
-    const m = await createMonitor({ degradedThresholdMs: 50, channels: [await channel(hookUrl)] });
+    const incidentsOnly = await channel(`${hookUrl}?incidents-only`);
+    await dataSource.getRepository(NotificationChannel).update(incidentsOnly.id, {
+      events: ['incident'],
+    });
+    const m = await createMonitor({
+      degradedThresholdMs: 50,
+      channels: [await channel(hookUrl), incidentsOnly],
+    });
     nextDelayMs = 120;
     await runner.runAndRecord(m.id);
     expect(await dataSource.getRepository(Monitor).findOneBy({ id: m.id })).toMatchObject({
@@ -257,7 +264,12 @@ describe('CheckRunnerService.runAndRecord (PostgreSQL)', () => {
       consecutiveSlow: 0,
     });
     await outbox.dispatch(); // waits for a batch already started by the runner
-    expect(received).toEqual([]); // DEGRADED is not an incident: no alert
+    // Its own kind of alert, not an incident, and only to channels that take it.
+    // Sorted: alerts sent in one batch may arrive in either order.
+    expect(received.map((r) => [r.event, r.text]).sort()).toEqual([
+      ['degraded.resolved', expect.stringMatching(/is responding normally again$/)],
+      ['degraded.started', expect.stringMatching(/is slow: responses took \d+ ms, over 50 ms$/)],
+    ]);
   });
 
   it('returns null for a monitor that no longer exists', async () => {

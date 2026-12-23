@@ -15,6 +15,8 @@ export type AlertEventType =
   | 'slo.page'
   | 'slo.ticket'
   | 'slo.recovered'
+  | 'degraded.started'
+  | 'degraded.resolved'
   | 'test';
 
 /** Burn-rate facts for the slo.* events. */
@@ -49,6 +51,8 @@ const EMOJI: Record<AlertEventType, string> = {
   'slo.page': '🚨',
   'slo.ticket': '🟠',
   'slo.recovered': '🟢',
+  'degraded.started': '🟡',
+  'degraded.resolved': '🟢',
   test: '🔔',
 };
 
@@ -58,6 +62,8 @@ const COLOR: Record<AlertEventType, number> = {
   'slo.page': COLORS.down,
   'slo.ticket': COLORS.warn,
   'slo.recovered': COLORS.up,
+  'degraded.started': COLORS.warn,
+  'degraded.resolved': COLORS.up,
   test: COLORS.test,
 };
 
@@ -95,6 +101,10 @@ export function summary(e: AlertEvent): string {
       return `${name} is burning its error budget${burnText(e.slo)}`;
     case 'slo.recovered':
       return `${name} is back within its error budget burn rate${burnText(e.slo)}`;
+    case 'degraded.started':
+      return `${name} is slow: ${e.cause ?? 'responses are over its threshold'}`;
+    case 'degraded.resolved':
+      return `${name} is responding normally again`;
     case 'incident.opened':
       return `${name} is down: ${e.cause ?? 'check failed'}`;
     case 'incident.resolved':
@@ -111,6 +121,8 @@ const TEAMS_COLOR: Record<AlertEventType, string> = {
   'slo.page': 'Attention',
   'slo.ticket': 'Warning',
   'slo.recovered': 'Good',
+  'degraded.started': 'Warning',
+  'degraded.resolved': 'Good',
   test: 'Accent',
 };
 
@@ -193,16 +205,23 @@ export function buildPayload(
     event: e.type,
     text,
     monitor: e.monitor,
-    ...(e.slo
-      ? { slo: e.slo }
-      : {
-          incident: {
-            cause: e.cause,
-            startedAt: e.startedAt.toISOString(),
-            resolvedAt: e.resolvedAt?.toISOString() ?? null,
-            durationSeconds: durationSeconds(e),
-          },
-        }),
+    ...details(e),
     link: e.link,
+  };
+}
+
+/** The event-specific part of a plain webhook's body. */
+function details(e: AlertEvent): Record<string, unknown> {
+  if (e.slo) return { slo: e.slo };
+  if (e.type.startsWith('degraded.')) {
+    return { degraded: { cause: e.cause, at: (e.resolvedAt ?? e.startedAt).toISOString() } };
+  }
+  return {
+    incident: {
+      cause: e.cause,
+      startedAt: e.startedAt.toISOString(),
+      resolvedAt: e.resolvedAt?.toISOString() ?? null,
+      durationSeconds: durationSeconds(e),
+    },
   };
 }
