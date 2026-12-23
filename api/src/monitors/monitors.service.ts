@@ -130,6 +130,12 @@ export class MonitorsService {
    * Atomically claims up to `limit` monitors that are due for a check and pushes
    * their next_check_at forward by their interval, in one statement.
    *
+   * The next check is scheduled from when this one was due, not from when it was
+   * claimed. Counting from the claim made every check wait for the following tick,
+   * so a 60 s monitor was checked every 65 s (found by bench/benchmark.sh). A monitor
+   * more than one interval behind (the workers were down) skips ahead to now plus
+   * its interval instead of firing a burst of catch-up checks.
+   *
    * FOR UPDATE SKIP LOCKED makes this safe with many API replicas: a row another
    * replica is claiming right now is skipped instead of waited on, so every due
    * monitor is handed to exactly one caller. No Redis or queue is needed, and the
@@ -139,7 +145,11 @@ export class MonitorsService {
     // For UPDATE statements TypeORM's Postgres driver returns [rows, affectedCount].
     const [rows] = (await this.dataSource.query(
       `UPDATE monitors m
-          SET next_check_at = now() + make_interval(secs => m.interval_seconds)
+          SET next_check_at = CASE
+                WHEN m.next_check_at + make_interval(secs => m.interval_seconds) > now()
+                THEN m.next_check_at + make_interval(secs => m.interval_seconds)
+                ELSE now() + make_interval(secs => m.interval_seconds)
+              END
         WHERE m.id IN (
               SELECT id FROM monitors m
                WHERE is_active AND next_check_at <= now() AND NOT ${IN_MAINTENANCE_SQL}

@@ -87,6 +87,31 @@ describe('MonitorsService.claimDue (PostgreSQL)', () => {
     expect(secondsAhead).toBeLessThanOrEqual(60);
   });
 
+  it('schedules the next check from when this one was due, so intervals do not stretch', async () => {
+    const due = new Date(Date.now() - 3_000);
+    const [m] = await insertMonitors(1, { intervalSeconds: 60, nextCheckAt: due });
+
+    expect(await monitors.claimDue(50)).toContain(m.id);
+
+    const after = await dataSource.getRepository(Monitor).findOneByOrFail({ id: m.id });
+    expect(after.nextCheckAt.getTime() - due.getTime()).toBe(60_000);
+  });
+
+  it('skips ahead instead of catching up when a monitor is more than an interval behind', async () => {
+    const [m] = await insertMonitors(1, {
+      intervalSeconds: 60,
+      nextCheckAt: new Date(Date.now() - 10 * 60_000),
+    });
+
+    expect(await monitors.claimDue(50)).toContain(m.id);
+    expect(await monitors.claimDue(50)).not.toContain(m.id); // no burst of missed checks
+
+    const after = await dataSource.getRepository(Monitor).findOneByOrFail({ id: m.id });
+    const secondsAhead = (after.nextCheckAt.getTime() - Date.now()) / 1000;
+    expect(secondsAhead).toBeGreaterThan(55);
+    expect(secondsAhead).toBeLessThanOrEqual(60);
+  });
+
   it('never claims paused monitors or monitors that are not due yet', async () => {
     const [paused] = await insertMonitors(1, { isActive: false });
     const [future] = await insertMonitors(1, { nextCheckAt: new Date(Date.now() + 60_000) });
